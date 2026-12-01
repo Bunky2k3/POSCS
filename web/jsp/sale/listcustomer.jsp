@@ -315,8 +315,10 @@
                 <a href="${pageContext.request.contextPath}/guide?module=customer#danh-sach" target="_blank" rel="noopener" class="guide-btn" title="Mở hướng dẫn sử dụng ở tab mới"><i class="fa-regular fa-circle-question"></i> Hướng dẫn</a>
                 <%-- Xuất Excel là thao tác ĐỌC: chỉ lấy đúng dữ liệu vai trò này vốn đã
                      xem được trên màn hình, đổi sang dạng file. Nên KHÔNG khoá theo
-                     canManage -- xem PERMISSIONS.md. --%>
-                <a href="${pageContext.request.contextPath}/customer?action=exportExcel&kind=${kind}&keyword=${keywordParam}&type=${fn:escapeXml(typeFilter)}&assigneeId=${assigneeFilter}${provinceQuery}" class="btn-outline-action"><i class="fa-solid fa-file-excel"></i> Xuất Excel</a>
+                     canManage -- xem PERMISSIONS.md. Mang theo view: thiếu nó thì
+                     Sales đang xem "Toàn chi nhánh" nhận file chỉ có khách "Của
+                     tôi" (CustomerExportController rơi về phạm vi mặc định). --%>
+                <a href="${pageContext.request.contextPath}/customer?action=exportExcel&kind=${kind}&view=${viewFilter}&keyword=${keywordParam}&type=${fn:escapeXml(typeFilter)}&assigneeId=${assigneeFilter}${provinceQuery}" class="btn-outline-action"><i class="fa-solid fa-file-excel"></i> Xuất Excel</a>
                 <c:if test="${canManage}">
                     <a href="${pageContext.request.contextPath}/customer?action=new&kind=${kind}" class="btn-add"><i class="fa-solid fa-plus"></i> ${kind == 'supplier' ? 'Thêm nhà cung cấp' : 'Thêm khách hàng'}</a>
                 </c:if>
@@ -374,10 +376,12 @@
                 <c:otherwise><c:set var="scopeSelectValue" value="mine"/></c:otherwise>
             </c:choose>
             <select id="filterScope">
-                <%-- "Của tôi" chỉ có nghĩa khi việc thu hẹp có nghĩa -- người
-                     không có cấp dưới lẫn địa bàn thì "Của tôi"/"Toàn chi
-                     nhánh" cho ra cùng một danh sách. --%>
-                <c:if test="${viewNarrowed}">
+                <%-- "Của tôi" chỉ có nghĩa khi việc thu hẹp có nghĩa -- Admin,
+                     Tổng hợp xem "Của tôi" cũng ra toàn chi nhánh. Dựa vào
+                     viewCanNarrow chứ KHÔNG phải viewNarrowed: đang ở "Toàn chi
+                     nhánh" thì viewNarrowed là false, ẩn lựa chọn này là Sales
+                     mất đường quay lại phần việc của mình. --%>
+                <c:if test="${viewCanNarrow}">
                     <option value="mine" ${scopeSelectValue == 'mine' ? 'selected' : ''}>Của tôi</option>
                 </c:if>
                 <option value="all" ${scopeSelectValue == 'all' ? 'selected' : ''}>Toàn chi nhánh</option>
@@ -603,15 +607,17 @@
             </div>
 
             <!-- ===== Phân trang (BR-12) ===== -->
+            <%-- Link trang mang theo view: thiếu nó thì Sales đang xem "Toàn chi
+                 nhánh" sang trang 2 rơi về "Của tôi" (QA Task 12.3). --%>
             <div class="pagination-bar">
                 <span class="pagination-info" id="paginationInfo">Hiển thị ${fn:length(customerList)} trong tổng số ${totalCount} khách hàng</span>
                 <nav>
                     <ul class="pagination pagination-sm mb-0">
-                        <li class="page-item ${currentPage <= 1 ? 'disabled' : ''}"><a class="page-link" href="${pageContext.request.contextPath}/customer?action=list&kind=${kind}&page=${currentPage - 1}&keyword=${keywordParam}&type=${fn:escapeXml(typeFilter)}&assigneeId=${assigneeFilter}${provinceQuery}">Trước</a></li>
+                        <li class="page-item ${currentPage <= 1 ? 'disabled' : ''}"><a class="page-link" href="${pageContext.request.contextPath}/customer?action=list&kind=${kind}&view=${viewFilter}&page=${currentPage - 1}&keyword=${keywordParam}&type=${fn:escapeXml(typeFilter)}&assigneeId=${assigneeFilter}${provinceQuery}">Trước</a></li>
                         <c:forEach begin="1" end="${totalPages}" var="p">
-                            <li class="page-item ${p == currentPage ? 'active' : ''}"><a class="page-link" href="${pageContext.request.contextPath}/customer?action=list&kind=${kind}&page=${p}&keyword=${keywordParam}&type=${fn:escapeXml(typeFilter)}&assigneeId=${assigneeFilter}${provinceQuery}">${p}</a></li>
+                            <li class="page-item ${p == currentPage ? 'active' : ''}"><a class="page-link" href="${pageContext.request.contextPath}/customer?action=list&kind=${kind}&view=${viewFilter}&page=${p}&keyword=${keywordParam}&type=${fn:escapeXml(typeFilter)}&assigneeId=${assigneeFilter}${provinceQuery}">${p}</a></li>
                         </c:forEach>
-                        <li class="page-item ${currentPage >= totalPages ? 'disabled' : ''}"><a class="page-link" href="${pageContext.request.contextPath}/customer?action=list&kind=${kind}&page=${currentPage + 1}&keyword=${keywordParam}&type=${fn:escapeXml(typeFilter)}&assigneeId=${assigneeFilter}${provinceQuery}">Sau</a></li>
+                        <li class="page-item ${currentPage >= totalPages ? 'disabled' : ''}"><a class="page-link" href="${pageContext.request.contextPath}/customer?action=list&kind=${kind}&view=${viewFilter}&page=${currentPage + 1}&keyword=${keywordParam}&type=${fn:escapeXml(typeFilter)}&assigneeId=${assigneeFilter}${provinceQuery}">Sau</a></li>
                     </ul>
                 </nav>
             </div>

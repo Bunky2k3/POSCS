@@ -503,6 +503,39 @@ public class DashboardControllerTest {
     }
 
     /**
+     * Task 12.3: link "Xem toàn chi nhánh" ở dòng phễu. Đọc thẳng href trong
+     * dashboard.jsp (JUnit chạy ở thư mục gốc dự án) rồi gửi đúng các tham số đó:
+     * Sales bấm vào phải ra toàn chi nhánh -- không lọc người, không lọc tỉnh.
+     * Trước đây link chỉ mang provinceSet, Sales rơi về "Của tôi" không tỉnh.
+     */
+    @Test
+    public void linkXemToanChiNhanh_salesRaToanChiNhanh() throws Exception {
+        String jsp = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("web", "dashboard.jsp")),
+                java.nio.charset.StandardCharsets.UTF_8);
+        java.util.regex.Matcher link = java.util.regex.Pattern
+                .compile("href=\"\\$\\{pageContext\\.request\\.contextPath\\}/dashboard\\?([^\"]*)\">Xem toàn chi nhánh</a>")
+                .matcher(jsp);
+        org.junit.Assert.assertTrue("không thấy link Xem toàn chi nhánh", link.find());
+        for (String pair : link.group(1).split("&")) {
+            String[] kv = pair.split("=", 2);
+            when(request.getParameter(kv[0])).thenReturn(kv.length > 1 ? kv[1] : "");
+        }
+        org.junit.Assert.assertEquals("all", request.getParameter("scope"));
+
+        dangNhap(7, "Sales");
+        when(employeeDAO.findProvincesCoveredBy(7)).thenReturn(List.of(new Province(3, "Thanh pho Ha Noi")));
+        when(request.getParameterValues("provinceId")).thenReturn(null);
+
+        controller.doGet(request, response);
+
+        verify(request).setAttribute("scopeFilter", "all");
+        verify(request).setAttribute("provinceFilters", List.of());
+        verify(contractDAO).countStatusSummary(eq(List.<Integer>of()), nullable(Period.class), nullable(String.class),
+                anyBoolean(), isNull());
+        verify(customerDAO).findInScope(anyInt(), eq(List.<Integer>of()), isNull(), nullable(Period.class));
+    }
+
+    /**
      * Người dùng tích tay một tỉnh NGOÀI địa bàn của mình thì nghe theo họ, và
      * cờ "đang ở mặc định" phải tắt -- nếu không màn hình nói dối là đang xem
      * địa bàn của bạn.

@@ -197,7 +197,9 @@ public class CustomerService extends BaseService {
     }
 
     /**
-     * Kiểm tra đối tác có nằm ngoài quyền ghi của Sales hay không.
+     * Kiểm tra đối tác có nằm ngoài quyền ghi của Sales hay không. Cùng câu trả
+     * lời với {@link PermissionService#isCustomerInScope} (dấu khoá, nút Sửa /
+     * Xoá / Đánh giá): giao diện cho bấm thì server cho lưu, và ngược lại.
      */
     public boolean isOutsideSalesScope(Enterprise customer, List<String> roles, User user, boolean isSales) {
         if (!isSales || user == null) {
@@ -211,11 +213,11 @@ public class CustomerService extends BaseService {
         if (customer == null) {
             return false;
         }
-        if (isSupplierOnly(roles)) {
+        // Nhà cung cấp không theo địa bàn. Sales chưa được giao tỉnh cũng chỉ ghi
+        // được khách do mình hoặc cấp dưới đứng tên, không phải mọi khách mua
+        // (người dùng chốt 15/10/2026, nhắc lại 02/12/2026 ở Task 12.3).
+        if (isSupplierOnly(roles) || myProvinceIds == null || myProvinceIds.isEmpty()) {
             return team == null || !team.contains(customer.getAccountOwnerId());
-        }
-        if (myProvinceIds == null || myProvinceIds.isEmpty()) {
-            return false;
         }
         return !ListScope.of(team, myProvinceIds).includes(customer.getAccountOwnerId(), provinceIdOf(customer));
     }

@@ -224,4 +224,82 @@ public class CustomerListControllerTest {
         verify(request).setAttribute("lockedIds", Set.of());
         verify(dispatcher).forward(request, response);
     }
+
+    // ------------------------------------------------------------------
+    // Task 12.3: ô Phạm vi giữ lựa chọn "Của tôi" khi đang xem Toàn chi nhánh
+    // ------------------------------------------------------------------
+
+    @Test
+    public void list_salesViewingAll_stillOffersMine() throws Exception {
+        User user = loginAs(PermissionService.ROLE_SALES, null);
+        when(permissionService.canViewCustomers(user)).thenReturn(true);
+        when(permissionService.getCustomerListScope(user, "all")).thenReturn(ListScope.all());
+        when(permissionService.getCustomerListScope(user, "mine")).thenReturn(ListScope.of(List.of(99), List.of()));
+        when(request.getParameter("view")).thenReturn("all");
+
+        controller.doGet(request, response);
+
+        verify(request).setAttribute("viewFilter", "all");
+        verify(request).setAttribute("viewNarrowed", false);
+        verify(request).setAttribute("viewCanNarrow", true);
+        verify(dispatcher).forward(request, response);
+    }
+
+    @Test
+    public void list_salesViewingMine_offersMineWithoutSecondLookup() throws Exception {
+        User user = loginAs(PermissionService.ROLE_SALES, null);
+        when(permissionService.canViewCustomers(user)).thenReturn(true);
+        when(permissionService.getCustomerListScope(user, "mine")).thenReturn(ListScope.of(List.of(99), List.of()));
+        when(request.getParameter("view")).thenReturn("mine");
+
+        controller.doGet(request, response);
+
+        verify(request).setAttribute("viewNarrowed", true);
+        verify(request).setAttribute("viewCanNarrow", true);
+        verify(permissionService, times(1)).getCustomerListScope(eq(user), any());
+    }
+
+    @Test
+    public void list_adminOrGeneral_noMineOption() throws Exception {
+        User user = loginAs(PermissionService.ROLE_ADMIN, null);
+        when(permissionService.canViewCustomers(user)).thenReturn(true);
+        // Admin / Tổng hợp: "Của tôi" cũng ra toàn chi nhánh.
+        when(permissionService.getCustomerListScope(eq(user), any())).thenReturn(ListScope.all());
+
+        controller.doGet(request, response);
+
+        verify(request).setAttribute("viewNarrowed", false);
+        verify(request).setAttribute("viewCanNarrow", false);
+    }
+
+    /**
+     * Đọc thẳng listcustomer.jsp (JUnit chạy ở thư mục gốc dự án): link Xuất Excel
+     * và ba link phân trang mang tham số view như danh sách đang xem, và lựa chọn
+     * "Của tôi" dựa vào viewCanNarrow chứ không phải viewNarrowed.
+     */
+    @Test
+    public void listJsp_exportAndPagingCarryView_andMineOptionUsesCanNarrow() throws Exception {
+        String jsp = new String(java.nio.file.Files.readAllBytes(
+                java.nio.file.Paths.get("web", "jsp", "sale", "listcustomer.jsp")),
+                java.nio.charset.StandardCharsets.UTF_8);
+        java.util.regex.Matcher export = java.util.regex.Pattern
+                .compile("href=\"[^\"]*action=exportExcel[^\"]*\"").matcher(jsp);
+        org.junit.Assert.assertTrue("không thấy link Xuất Excel", export.find());
+        org.junit.Assert.assertTrue(export.group(), export.group().contains("&view=${viewFilter}"));
+
+        // QA Task 12.3: link phân trang (Trước / số trang / Sau) cũng phải mang view.
+        java.util.regex.Matcher pageLink = java.util.regex.Pattern
+                .compile("<a class=\"page-link\" href=\"([^\"]*)\"").matcher(jsp);
+        int pageLinks = 0;
+        while (pageLink.find()) {
+            pageLinks++;
+            org.junit.Assert.assertTrue(pageLink.group(1), pageLink.group(1).contains("&view=${viewFilter}"));
+        }
+        org.junit.Assert.assertEquals("số link phân trang", 3, pageLinks);
+
+        int mineOption = jsp.indexOf("<option value=\"mine\"");
+        org.junit.Assert.assertTrue("không thấy lựa chọn Của tôi", mineOption >= 0);
+        int guard = jsp.lastIndexOf("<c:if test=", mineOption);
+        org.junit.Assert.assertTrue(jsp.substring(guard, mineOption).contains("${viewCanNarrow}"));
+    }
 }

@@ -250,6 +250,51 @@ public class CustomerServiceTest {
         assertTrue(CustomerService.outsideScope(e, List.of(CustomerService.ROLE_SUPPLIER), null, List.of()));
     }
 
+    /**
+     * Task 12.3 (người dùng chốt 15/10/2026, nhắc lại 02/12/2026): Sales chưa được
+     * giao tỉnh chỉ ghi được khách mua do mình hoặc cấp dưới đứng tên -- cùng câu
+     * trả lời với PermissionService.isCustomerInScope, không phải mọi khách mua.
+     */
+    @Test
+    public void testIsOutsideSalesScope_salesWithoutProvince_onlyOwnTeamBuyers() {
+        when(employeeDAO.findTeamUserIds(salesUser.getUserId())).thenReturn(List.of(salesUser.getUserId(), 11));
+        when(employeeDAO.findProvincesOf(salesUser.getUserId())).thenReturn(List.of());
+
+        Enterprise mine = sampleEnterprise(1, "Cong ty A", "KH-0001", "a@test.com", "0901234567", "0123456789");
+        mine.setAccountOwnerId(salesUser.getUserId());
+        Enterprise subordinates = sampleEnterprise(2, "Cong ty B", "KH-0002", "b@test.com", "0901234568", "0123456780");
+        subordinates.setAccountOwnerId(11);
+        Enterprise others = sampleEnterprise(3, "Cong ty C", "KH-0003", "c@test.com", "0901234569", "0123456781");
+        others.setAccountOwnerId(999);
+        List<String> buyer = List.of(CustomerService.ROLE_BUYER);
+
+        assertFalse(service.isOutsideSalesScope(mine, buyer, salesUser, true));
+        assertFalse(service.isOutsideSalesScope(subordinates, buyer, salesUser, true));
+        assertTrue(service.isOutsideSalesScope(others, buyer, salesUser, true));
+        // Khách vừa mua vừa cung cấp vẫn theo luật khách mua.
+        assertTrue(service.isOutsideSalesScope(others,
+                List.of(CustomerService.ROLE_BUYER, CustomerService.ROLE_SUPPLIER), salesUser, true));
+        // Danh sách tỉnh null cũng coi như chưa giao tỉnh, không mở cho mọi khách.
+        assertTrue(CustomerService.outsideScope(others, buyer, List.of(salesUser.getUserId()), null));
+        assertFalse(CustomerService.outsideScope(mine, buyer, List.of(salesUser.getUserId()), null));
+    }
+
+    @Test
+    public void testDeleteCustomer_salesWithoutProvince_othersBuyerRefused() {
+        when(employeeDAO.findTeamUserIds(salesUser.getUserId())).thenReturn(List.of(salesUser.getUserId()));
+        when(employeeDAO.findProvincesOf(salesUser.getUserId())).thenReturn(List.of());
+        Enterprise others = sampleEnterprise(3, "Cong ty C", "KH-0003", "c@test.com", "0901234569", "0123456781");
+        others.setAccountOwnerId(999);
+        when(customerDAO.findById(3)).thenReturn(others);
+        when(customerDAO.findRolesOf(3)).thenReturn(List.of(CustomerService.ROLE_BUYER));
+
+        ServiceResult<Void> result = service.deleteCustomer(3, salesUser, true);
+
+        assertFalse(result.isSuccess());
+        assertEquals("not_your_customer", result.getMessage());
+        verify(customerDAO, never()).softDelete(anyInt());
+    }
+
     @Test
     public void testLockedIdsOf() {
         Enterprise e1 = sampleEnterprise(1, "Cong ty 1", "KH-0001", "c1@test.com", "0901234561", "0123456781");
@@ -538,6 +583,45 @@ public class CustomerServiceTest {
         assertFalse(result.isSuccess());
         assertEquals("not_your_customer", result.getMessage());
         verify(customerDAO, never()).update(any());
+    }
+
+    /** Task 12.3 (UC-31): Sales chưa giao tỉnh sửa khách mua người khác đứng tên thì bị từ chối. */
+    @Test
+    public void testUpdateCustomer_salesWithoutProvince_othersBuyerRefused() {
+        Enterprise existing = sampleEnterprise(1, "Cong ty Cu", "KH-0001", "old@test.com", "0901234561", "0123456781");
+        existing.setAccountOwnerId(999);
+        when(customerDAO.findById(1)).thenReturn(existing);
+        when(customerDAO.findRolesOf(1)).thenReturn(List.of("Khách mua"));
+        when(employeeDAO.findTeamUserIds(salesUser.getUserId())).thenReturn(List.of(salesUser.getUserId()));
+        when(employeeDAO.findProvincesOf(salesUser.getUserId())).thenReturn(List.of());
+
+        Enterprise updateData = sampleEnterprise(1, "Cong ty Moi", "KH-0001", "new@test.com", "0901234562", "0123456782");
+        ServiceResult<Enterprise> result = service.updateCustomer(updateData, new String[]{"Khách mua"},
+                CustomerService.ROLE_BUYER, salesUser, true, 5, "456 Duong XYZ", null, null);
+
+        assertFalse(result.isSuccess());
+        assertEquals("not_your_customer", result.getMessage());
+        verify(customerDAO, never()).update(any());
+        verify(customerDAO, never()).replaceRolesOf(anyInt(), anyList());
+    }
+
+    /** Task 12.3 (UC-31): còn khách do chính mình đứng tên thì Sales chưa giao tỉnh vẫn sửa được. */
+    @Test
+    public void testUpdateCustomer_salesWithoutProvince_ownBuyerSaved() {
+        Enterprise existing = sampleEnterprise(1, "Cong ty Cu", "KH-0001", "old@test.com", "0901234561", "0123456781");
+        when(customerDAO.findById(1)).thenReturn(existing);
+        when(customerDAO.findRolesOf(1)).thenReturn(List.of("Khách mua"));
+        when(employeeDAO.findTeamUserIds(salesUser.getUserId())).thenReturn(List.of(salesUser.getUserId()));
+        when(employeeDAO.findProvincesOf(salesUser.getUserId())).thenReturn(List.of());
+        when(customerDAO.update(any(Enterprise.class))).thenReturn(true);
+        when(customerDAO.replaceRolesOf(eq(1), anyList())).thenReturn(true);
+
+        Enterprise updateData = sampleEnterprise(1, "Cong ty Moi", "KH-0001", "new@test.com", "0901234562", "0123456782");
+        ServiceResult<Enterprise> result = service.updateCustomer(updateData, new String[]{"Khách mua"},
+                CustomerService.ROLE_BUYER, salesUser, true, 5, "456 Duong XYZ", null, null);
+
+        assertTrue(result.isSuccess());
+        verify(customerDAO).update(updateData);
     }
 
     // ------------------------------------------------------------------

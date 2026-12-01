@@ -337,9 +337,13 @@ hide what the controller would refuse.
   - Create: only wards in their own provinces, and the customer is theirs.
   - Edit: the province dropdown offers their provinces plus the customer's
     current one.
-- **Sales with no provinces yet are not restricted on buyers** — the former
-  CSKH accounts create and edit on behalf of the province holders; on create
-  the owner is resolved from the territory exactly as for Admin.
+- **Sales with no provinces yet write only their own buyers** (agreed with the
+  user 2026-10-15, confirmed 2026-12-02 in Task 12.3) — owned by them or their
+  subordinates, the same rule as suppliers; `CustomerService.outsideScope` and
+  `PermissionService.isCustomerInScope` give the same answer. On create they
+  may pick any branch province and the owner is resolved from the territory
+  exactly as for Admin, so a customer created in a province someone else holds
+  belongs to that person and is read-only to its creator afterwards.
 - **Sales never change the account owner on Edit** (agreed with the user
   2026-10-01) — buyer or supplier, provinces or not, moving the address to
   another province or not: the current owner is kept and the submitted one is
