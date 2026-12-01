@@ -214,8 +214,11 @@
         .progress-draft  { background: #f3f4f6; color: #4b5563; border-color: #d1d5db; }
         .progress-signed { background: #e8f3ff; color: var(--primary-dark); border-color: var(--primary-light); }
         .progress-frozen { background: #eef7ee; color: #2f6b34; border-color: #a8cfaa; }
-        /* BR-61: bước giao hàng của bản Nháp, đứng ngay dưới nhãn tiến độ. */
-        .delivery-tag { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; }
+        /* BR-61: bước giao hàng của bản Nháp, đứng ngay dưới nhãn tiến độ.
+           display: flex (thành khối riêng một dòng) chứ không inline-flex: ô bảng
+           đang nowrap + ellipsis, nhãn nằm cùng dòng với nhãn tiến độ thì
+           "Đã giao – chưa ký" bị cắt thành "…". */
+        .delivery-tag { display: flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; }
         .delivery-preparing { color: #6b7280; }
         .delivery-delivered { color: #8a5a00; }
 

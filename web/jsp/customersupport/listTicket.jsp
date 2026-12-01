@@ -401,8 +401,8 @@
                     Bạn có chắc chắn muốn xóa phiếu hỗ trợ <strong id="deleteTicketCode"></strong>? Hành động này không thể hoàn tác.
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn-modal-cancel" data-bs-dismiss="modal">Hủy</button>
-                    <button type="button" class="btn-modal-danger" id="confirmDeleteBtn">Xóa phiếu</button>
+                    <button type="button" class="btn-modal-cancel" data-bs-dismiss="modal">Huỷ bỏ</button>
+                    <button type="button" class="btn-modal-danger" id="confirmDeleteBtn">Xoá phiếu</button>
                 </div>
             </div>
         </div>

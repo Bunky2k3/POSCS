@@ -314,7 +314,16 @@
             if (picker.altInput) { picker.altInput.placeholder = 'dd/mm/yyyy'; }
         });
 
-        function isValidPhone(value) { return /^(0|\+84)[0-9]{9,10}$/.test(value.replace(/[\s.-]/g, '')); }
+        // BR-09: cùng luật với server, để số sai bị báo ngay ở ô (MSG-015) thay vì
+        // gửi đi rồi nhận câu lỗi chung. Như EmployeeValidator.normalizePhone: bỏ
+        // khoảng trắng, dấu chấm, gạch ngang, đầu +84 đổi thành 0; rồi khớp
+        // BaseValidator.PHONE_VN (di động 10 số, đầu 03/05/07/08/09). Chỉ toàn
+        // khoảng trắng thì server coi là để trống (ô không bắt buộc).
+        function isValidPhone(value) {
+            var p = value.replace(/[ \t\n\x0B\f\r.-]/g, '');
+            if (p.indexOf('+84') === 0) { p = '0' + p.substring(3); }
+            return p === '' || /^0[35789][0-9]{8}$/.test(p);
+        }
         function isValidEmail(value) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value); }
 
         // ===== Popover "Địa bàn phụ trách" =====

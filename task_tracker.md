@@ -813,7 +813,7 @@ Không còn mục nào.
   - Xong khi: gõ đúng mã OTP ở `verifyOtp.jsp` sang được trang đặt lại mật khẩu mà không lách gì; `grep -n "TẠM" tools/guide/shots/general.mjs` không còn kết quả; `grep -rn "Nhân sự / IT" web` không còn kết quả.
   - Nhánh: `fix/task-12.1-otp-quen-mat-khau`.
   - Commit: `fix(auth): trang nhập OTP gửi đúng tham số, đủ câu báo lỗi luồng mật khẩu (Task 12.1)`
-- [ ] **Task 12.2:** Lỗi hiển thị ở danh sách hợp đồng, chi tiết sản phẩm, hồ sơ khách hàng và các trang phụ.
+- [x] **Task 12.2:** Lỗi hiển thị ở danh sách hợp đồng, chi tiết sản phẩm, hồ sơ khách hàng và các trang phụ.
   - UC: `UC-10`, `UC-17`, `UC-09`, `UC-55`, `UC-26`, `UC-27`, `UC-16`.
   - BR / MSG / NFR: `BR-61` (nhãn bước giao hàng phải đọc được), `MSG-022`.
   - File sửa:
@@ -830,6 +830,7 @@ Không còn mục nào.
   - Xong khi: danh sách hợp đồng hiện trọn "Đã giao – chưa ký" dưới nhãn Nháp ở khổ 1600 và 1920; bấm mã phiếu ở hồ sơ khách mở đúng phiếu; đăng nhập vai Tổng hợp không thấy phiếu trong hồ sơ khách; form nhân viên báo lỗi SĐT ngay trên trình duyệt với số `0212345678`.
   - Nhánh: `fix/task-12.2-loi-hien-thi`.
   - Commit: `fix(ui): nhãn giao hàng, link phiếu ở hồ sơ khách và các lỗi hiển thị nhỏ (Task 12.2)`
+  - *Đã hoàn thành:* 01/12/2026 (commit 02/12/2026). Sửa đủ 7 JSP ở mục "File sửa" và `CustomerDetailController` (đặt cờ `canViewTickets`; vai Tổng hợp không nạp `ticketList`, trang ẩn cả tab Phiếu hỗ trợ kỹ thuật). Ngoài "File sửa": sửa một câu ở `web/jsp/guide/customer.jsp` (dòng 155, ghi Tổng hợp không có tab Phiếu hỗ trợ kỹ thuật), người dùng đồng ý khi được hỏi ở bước Code. Hàm kiểm SĐT để nguyên trong hai JSP nhân viên; `test/js/sdt-nhan-vien.test.js` cắt nguyên văn hàm ra khỏi JSP để chạy. Chụp lại 4 ảnh (`contract/03-doc-dong.png`, `product/04-chi-tiet.png`, `product/06-xoa.png`, `product/07-xoa-bi-chan.png`) trên Tomcat riêng cổng 8081 trỏ vào `poscs_db`: người dùng chọn cách này thay cho CSDL tạm ở bước Fix. Ngày trong ảnh 03 muộn hơn các ảnh Hợp đồng khác 3 ngày và dòng chờ bàn giao ghi "13 ngày", vì `poscs_db` dựng ngày 24/11; Task 14.6 chụp lại loạt ảnh Hợp đồng. Bốn tiêu chí "Xong khi" đã kiểm đạt trên trang thật (chi tiết ở `docs/qa/Task-12.2.md`). `ant test` 2.442 test chạy (0 fail, 0 error; 3 lớp test tích hợp bỏ qua); `node --test` 37/37; Jasper của Tomcat 11 dịch 8 JSP đã sửa không lỗi. Chưa xuất lại `docs/Report6_HuongDanSuDung.docx` (để Task 14.6).
 - [ ] **Task 12.3:** Phạm vi và bộ lọc: trang chủ, danh sách và xuất Excel khách hàng.
   - UC: `UC-36`, `UC-08`, `UC-37`, `UC-31`.
   - BR / MSG / NFR: phạm vi "Của tôi" / "Toàn chi nhánh" theo §3 SPEC (`PermissionService.getCustomerListScope`).
