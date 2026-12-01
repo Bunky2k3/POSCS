@@ -168,7 +168,7 @@ public class CustomerControllerTest {
     public void delete_customerHasActiveContracts_blocksDeletion() throws Exception {
         when(request.getParameter("action")).thenReturn("delete");
         when(request.getParameter("id")).thenReturn("7");
-        when(customerDAO.findById(7)).thenReturn(new Enterprise());
+        when(customerDAO.findById(7)).thenReturn(khachCuaToi());
         when(customerDAO.hasActiveContracts(7)).thenReturn(true);
 
         controller.doPost(request, response);
@@ -181,7 +181,7 @@ public class CustomerControllerTest {
     public void delete_customerHasNoActiveContracts_softDeletesAndRedirectsToList() throws Exception {
         when(request.getParameter("action")).thenReturn("delete");
         when(request.getParameter("id")).thenReturn("7");
-        when(customerDAO.findById(7)).thenReturn(new Enterprise());
+        when(customerDAO.findById(7)).thenReturn(khachCuaToi());
         when(customerDAO.hasActiveContracts(7)).thenReturn(false);
         when(customerDAO.softDelete(7)).thenReturn(true);
 
@@ -203,7 +203,7 @@ public class CustomerControllerTest {
         when(request.getParameter("action")).thenReturn("delete");
         when(request.getParameter("id")).thenReturn("7");
         when(request.getParameter("kind")).thenReturn("supplier");
-        when(customerDAO.findById(7)).thenReturn(new Enterprise());
+        when(customerDAO.findById(7)).thenReturn(khachCuaToi());
         when(customerDAO.hasActiveContracts(7)).thenReturn(false);
         when(customerDAO.softDelete(7)).thenReturn(true);
 
@@ -222,7 +222,7 @@ public class CustomerControllerTest {
     public void delete_softDeleteFails_redirectsToDetailWithDeleteFailed() throws Exception {
         when(request.getParameter("action")).thenReturn("delete");
         when(request.getParameter("id")).thenReturn("7");
-        when(customerDAO.findById(7)).thenReturn(new Enterprise());
+        when(customerDAO.findById(7)).thenReturn(khachCuaToi());
         when(customerDAO.hasActiveContracts(7)).thenReturn(false);
         when(customerDAO.softDelete(7)).thenReturn(false);
 
@@ -238,7 +238,7 @@ public class CustomerControllerTest {
         when(request.getParameter("action")).thenReturn("delete");
         when(request.getParameter("id")).thenReturn("7");
         when(request.getParameter("kind")).thenReturn("supplier");
-        when(customerDAO.findById(7)).thenReturn(new Enterprise());
+        when(customerDAO.findById(7)).thenReturn(khachCuaToi());
         when(customerDAO.hasActiveContracts(7)).thenReturn(false);
         when(customerDAO.softDelete(7)).thenReturn(false);
 
@@ -270,7 +270,7 @@ public class CustomerControllerTest {
         when(request.getParameter("id")).thenReturn("3");
         when(request.getParameter("rating")).thenReturn("GOOD");
         when(request.getParameter("description")).thenReturn("Khách hàng thân thiết");
-        when(customerDAO.findById(3)).thenReturn(new Enterprise());
+        when(customerDAO.findById(3)).thenReturn(khachCuaToi());
         when(customerDAO.recordEvaluation(any())).thenReturn(true);
 
         controller.doPost(request, response);
@@ -292,7 +292,7 @@ public class CustomerControllerTest {
         when(request.getParameter("action")).thenReturn("evaluate");
         when(request.getParameter("id")).thenReturn("3");
         when(request.getParameter("rating")).thenReturn("GOOD");
-        when(customerDAO.findById(3)).thenReturn(new Enterprise());
+        when(customerDAO.findById(3)).thenReturn(khachCuaToi());
         when(customerDAO.recordEvaluation(any())).thenReturn(false);
 
         controller.doPost(request, response);
@@ -710,6 +710,17 @@ public class CustomerControllerTest {
         verify(response).sendRedirect(CONTEXT_PATH + "/customer?action=new&kind=supplier&error=invalid");
     }
 
+    /**
+     * Khách đứng tên chính Sales đang đăng nhập (99). Task 12.3: Sales chưa giao
+     * tỉnh chỉ xoá / đánh giá được khách của mình hoặc cấp dưới, nên các test
+     * xoá, đánh giá dùng khách này thay cho {@code new Enterprise()} (người đứng tên 0).
+     */
+    private static Enterprise khachCuaToi() {
+        Enterprise e = new Enterprise();
+        e.setAccountOwnerId(99);
+        return e;
+    }
+
     private void stubValidUpdateOfCustomer5() {
         when(request.getParameter("action")).thenReturn("update");
         when(request.getParameter("customerId")).thenReturn("5");
@@ -719,6 +730,9 @@ public class CustomerControllerTest {
         // Cột NOT NULL: khách nào cũng có người phụ trách, và Sales sửa thì giữ
         // nguyên người đó -- cùng người với ô form gửi lên (9).
         existing.setAccountOwnerId(9);
+        // Task 12.3: Sales chưa giao tỉnh chỉ ghi được khách của mình hoặc cấp
+        // dưới -- người đứng tên (9) là cấp dưới của người đang sửa (99).
+        when(employeeDAO.findTeamUserIds(99)).thenReturn(List.of(99, 9));
         when(customerDAO.findById(5)).thenReturn(existing);
         stubValidCreateFields();
     }
@@ -1561,8 +1575,9 @@ public class CustomerControllerTest {
     }
 
     /**
-     * Sales chưa có tỉnh (CSKH) vẫn sửa hộ được khách người khác -- giống trang
-     * Thêm -- nhưng không đổi được người phụ trách, kể cả theo địa bàn.
+     * Sales chưa có tỉnh sửa được khách do cấp dưới đứng tên (42 trong nhóm),
+     * nhưng không đổi được người phụ trách, kể cả theo địa bàn. Khách của người
+     * ngoài nhóm thì bị từ chối (Task 12.3, xem CustomerServiceTest).
      */
     @Test
     public void update_salesChuaCoTinh_khachNguoiKhac_suaDuocNhungGiuNguoiDangPhuTrach() throws Exception {

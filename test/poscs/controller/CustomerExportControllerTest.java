@@ -136,4 +136,38 @@ public class CustomerExportControllerTest {
         verify(customerService).exportCustomersToExcel(any(), any(), any(), any(), eq(List.of()),
                 eq(PermissionService.ROLE_SUPPLIER), any());
     }
+
+    // ------------------------------------------------------------------
+    // Task 12.3: file ra đúng phạm vi đang xem trên danh sách
+    // ------------------------------------------------------------------
+
+    @Test
+    public void export_salesViewAll_exportsWholeBranch() throws Exception {
+        User user = loginAs(PermissionService.ROLE_SALES, null);
+        when(permissionService.canExportCustomers(user)).thenReturn(true);
+        when(permissionService.getCustomerListScope(user, "all")).thenReturn(ListScope.all());
+        when(permissionService.getCustomerListScope(user, "mine")).thenReturn(ListScope.of(List.of(99), List.of(1)));
+        when(customerService.getExportFileNamePrefix(any())).thenReturn("danh_sach_khach_hang");
+        when(request.getParameter("view")).thenReturn("all");
+        when(response.getOutputStream()).thenReturn(dummyServletOutputStream(new ByteArrayOutputStream()));
+
+        controller.doGet(request, response);
+
+        verify(customerService).exportCustomersToExcel(any(), any(), any(), any(), any(), any(), eq(ListScope.all()));
+    }
+
+    @Test
+    public void export_salesWithoutView_keepsDefaultMine() throws Exception {
+        User user = loginAs(PermissionService.ROLE_SALES, null);
+        ListScope mine = ListScope.of(List.of(99), List.of(1));
+        when(permissionService.canExportCustomers(user)).thenReturn(true);
+        when(permissionService.getCustomerListScope(user, "all")).thenReturn(ListScope.all());
+        when(permissionService.getCustomerListScope(user, "mine")).thenReturn(mine);
+        when(customerService.getExportFileNamePrefix(any())).thenReturn("danh_sach_khach_hang");
+        when(response.getOutputStream()).thenReturn(dummyServletOutputStream(new ByteArrayOutputStream()));
+
+        controller.doGet(request, response);
+
+        verify(customerService).exportCustomersToExcel(any(), any(), any(), any(), any(), any(), same(mine));
+    }
 }

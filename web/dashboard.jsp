@@ -425,13 +425,17 @@
                             Số liệu đang thu hẹp theo<c:if test="${not empty provNote}"> <strong>${fn:escapeXml(provNote)}</strong></c:if><c:if test="${not empty provNote and not empty periodLabel}"> và</c:if><c:if test="${not empty periodLabel}"> <strong>${fn:escapeXml(periodLabel)}</strong></c:if>.
                         </c:otherwise>
                     </c:choose>
-                    Riêng ô "Đã giao – chưa ký" và hai bảng cuối trang luôn tính tới hôm nay.
+                    <%-- Hai bảng cuối trang CÓ theo kỳ (findActiveInPeriod, findInScope
+                         với period) -- chỉ ô "Đã giao – chưa ký" là không. --%>
+                    Riêng ô "Đã giao – chưa ký" không theo kỳ, luôn tính tới hôm nay.
                 </span>
                 <%-- "Xem toàn chi nhánh" chứ không phải "Bỏ lọc": link trỏ /dashboard
                      trần sẽ rơi về MẶC ĐỊNH, mà mặc định giờ đã là địa bàn của mình --
                      bấm xong thấy y nguyên thì người dùng tưởng nút hỏng. Phải mang
-                     theo provinceSet để nói rõ "đã chọn, và chọn là không tỉnh nào". --%>
-                <a href="${pageContext.request.contextPath}/dashboard?provinceSet=1">Xem toàn chi nhánh</a>
+                     theo provinceSet để nói rõ "đã chọn, và chọn là không tỉnh nào",
+                     và scope=all vì Sales mặc định "Của tôi": thiếu nó thì bấm xong
+                     chỉ còn việc của chính mình, ngược hẳn với chữ trên link. --%>
+                <a href="${pageContext.request.contextPath}/dashboard?scope=all&provinceSet=1">Xem toàn chi nhánh</a>
             </div>
         </c:if>
         </div>

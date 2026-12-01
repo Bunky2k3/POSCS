@@ -143,6 +143,11 @@ public class CustomerListController extends HttpServlet {
         request.setAttribute("canManage", getPermissionService().canManageCustomers(currentUser));
         request.setAttribute("viewFilter", fp.viewMode);
         request.setAttribute("viewNarrowed", fp.scope.isNarrowed());
+        // Ô Phạm vi có lựa chọn "Của tôi" khi phạm vi đó THẬT SỰ thu hẹp được,
+        // không phải khi trang ĐANG thu hẹp: đang ở "Toàn chi nhánh" thì
+        // fp.scope là ALL, dựa vào viewNarrowed là mất đường quay lại.
+        request.setAttribute("viewCanNarrow", fp.scope.isNarrowed()
+                || getPermissionService().getCustomerListScope(currentUser, AccessControl.VIEW_MINE).isNarrowed());
         request.setAttribute("viewProvinceCount", fp.scope.getProvinceIds().size());
         request.setAttribute("viewToggleUrl", QueryStrings.with(request, "view",
                 AccessControl.VIEW_MINE.equals(fp.viewMode) ? AccessControl.VIEW_ALL : AccessControl.VIEW_MINE));
