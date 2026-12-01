@@ -122,7 +122,7 @@
         .mini-table a { color: var(--primary); font-weight: 600; text-decoration: none; }
         .mini-table a:hover { text-decoration: underline; }
 
-        .status-pill { padding: 3px 10px; border-radius: 20px; font-size: 0.72rem; font-weight: 600; }
+        .status-pill { padding: 3px 10px; border-radius: 20px; font-size: 0.72rem; font-weight: 600; white-space: nowrap; }
         .status-active { background: #e8faf3; color: var(--success); }
         .status-soon { background: #fff4e0; color: var(--warning); }
         .status-expired { background: #fdecef; color: var(--danger); }
@@ -224,12 +224,10 @@
                 </div>
                 <div class="col-12 field-row">
                     <label>Mô tả</label>
-                    <div class="view-value multiline">
-                        <c:choose>
-                            <c:when test="${not empty product.description}">${fn:escapeXml(product.description)}</c:when>
-                            <c:otherwise>&mdash;</c:otherwise>
-                        </c:choose>
-                    </div>
+                    <%-- Viết liền một dòng: ô này white-space: pre-line (giữ chỗ xuống dòng
+                         người nhập gõ), nên xuống dòng của chính mã JSP quanh c:choose cũng
+                         hiện thành dòng trống ở đầu và cuối ô. --%>
+                    <div class="view-value multiline"><c:choose><c:when test="${not empty product.description}">${fn:escapeXml(product.description)}</c:when><c:otherwise>&mdash;</c:otherwise></c:choose></div>
                 </div>
                 <div class="col-md-6 field-row">
                     <label>Ngày tạo</label>

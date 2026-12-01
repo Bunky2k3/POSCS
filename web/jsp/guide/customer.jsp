@@ -152,7 +152,7 @@
 </ol>
 <div class="guide-note">
     <p>Sales mở chi tiết khách của người khác thì ba nút ở bước 2–4 không hiện; thay vào đó là dòng <em>Do … phụ trách, bạn chỉ xem được</em> kèm tên người phụ trách chính.</p>
-    <p>Tổng hợp mở chi tiết thì không có ba nút này. Tab <em>Phiếu hỗ trợ kỹ thuật</em> vẫn liệt kê phiếu của khách, nhưng Tổng hợp không vào được phân hệ Phiếu hỗ trợ.</p>
+    <p>Tổng hợp mở chi tiết thì không có ba nút này và không có tab <em>Phiếu hỗ trợ kỹ thuật</em>: vai này không vào được phân hệ Phiếu hỗ trợ.</p>
 </div>
 
 <h2 id="danh-gia">6. Đánh giá lại xếp hạng quan hệ</h2>

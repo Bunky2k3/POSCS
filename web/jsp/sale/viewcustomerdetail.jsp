@@ -12,8 +12,10 @@
       - customer      : poscs.model.Enterprise (đã join .address.district.province, .accountOwner)
       - contactList    : List<poscs.model.EnterpriseContact>
       - contractList    : List<poscs.model.Contract> (đã join .owner nếu cần hiển thị thêm)
-      - ticketList      : List<poscs.model.TechnicalRequest>
-      - canWrite        : hiện ba nút Sửa / Xoá / Đánh giá (quyền theo vai VÀ khách thuộc phạm vi)
+      - canViewTickets  : người xem được vào phiếu hỗ trợ (Admin, Sales). false (Tổng hợp)
+                          thì không có tab Phiếu hỗ trợ kỹ thuật và không có ticketList
+      - ticketList      : List<poscs.model.TechnicalRequest>, chỉ có khi canViewTickets
+      - canWrite       : hiện ba nút Sửa / Xoá / Đánh giá (quyền theo vai VÀ khách thuộc phạm vi)
       - outOfScope      : có quyền theo vai nhưng khách của người khác -- hiện dòng "chỉ xem được"
 --%>
 <!DOCTYPE html>
@@ -421,9 +423,13 @@
                 <li class="nav-item" role="presentation">
                     <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-contracts" type="button">Hợp đồng</button>
                 </li>
+                <%-- Tổng hợp không vào được phiếu hỗ trợ (SPEC §3): không hiện tab,
+                     controller cũng không nạp ticketList. --%>
+                <c:if test="${canViewTickets}">
                 <li class="nav-item" role="presentation">
                     <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-tickets" type="button">Phiếu hỗ trợ kỹ thuật</button>
                 </li>
+                </c:if>
             </ul>
 
             <div class="tab-content">
@@ -460,6 +466,7 @@
                         </c:otherwise>
                     </c:choose>
                 </div>
+                <c:if test="${canViewTickets}">
                 <div class="tab-pane fade" id="tab-tickets">
                     <c:choose>
                         <c:when test="${empty ticketList}">
@@ -473,7 +480,7 @@
                                 <tbody>
                                     <c:forEach var="ticket" items="${ticketList}">
                                         <tr>
-                                            <td><a href="ticketDetail.jsp?id=${ticket.ticketId}">${fn:escapeXml(ticket.ticketCode)}</a></td>
+                                            <td><a href="${pageContext.request.contextPath}/ticket?action=view&id=${ticket.ticketId}">${fn:escapeXml(ticket.ticketCode)}</a></td>
                                             <td>${fn:escapeXml(ticket.description)}</td>
                                             <td><span class="status-pill status-pending">${fn:escapeXml(ticket.status)}</span></td>
                                             <td><fmt:formatDate value="${ticket.createdDate}" pattern="dd/MM/yyyy"/></td>
@@ -484,6 +491,7 @@
                         </c:otherwise>
                     </c:choose>
                 </div>
+                </c:if>
             </div>
         </div>
     </div>

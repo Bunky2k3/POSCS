@@ -32,6 +32,8 @@
 
     <style>
         .page-container { max-width: 900px; margin: 32px auto; padding: 0 20px 32px; }
+        /* Trang không có link "Quay lại" nên hàng trên chỉ có nút Hướng dẫn, dồn sang phải. */
+        .page-top { display: flex; justify-content: flex-end; margin-bottom: 16px; }
         .form-card { background: #fff; border-radius: 20px; overflow: hidden; box-shadow: 0 15px 40px rgba(0,40,80,0.12); }
         .form-banner { background: linear-gradient(120deg, var(--primary-dark), var(--primary), var(--primary-light)); padding: 30px 34px 24px; color: #fff; }
         .form-banner h3 { font-weight: 700; margin: 0 0 4px; }
@@ -79,6 +81,9 @@
         <div class="main-content">
 
     <div class="page-container">
+        <div class="page-top">
+            <a href="${pageContext.request.contextPath}/guide?module=employee#thong-tin-chi-nhanh" target="_blank" rel="noopener" class="guide-btn" title="Mở hướng dẫn sử dụng ở tab mới"><i class="fa-regular fa-circle-question"></i> Hướng dẫn</a>
+        </div>
         <div class="form-card">
             <div class="form-banner">
                 <h3><i class="fa-solid fa-building me-2"></i>Thông tin chi nhánh</h3>

@@ -14,6 +14,7 @@ import poscs.dao.EmployeeDAO;
 import poscs.dao.TechnicalSupportTicketDAO;
 import poscs.model.Enterprise;
 import poscs.model.Role;
+import poscs.model.TechnicalRequest;
 import poscs.model.User;
 import poscs.service.CustomerEvaluationService;
 import poscs.service.CustomerService;
@@ -165,6 +166,51 @@ public class CustomerDetailControllerTest {
         verify(request).setAttribute("canManage", true);
         verify(request).setAttribute("canWrite", true);
         verify(request).setAttribute("outOfScope", false);
+        verify(dispatcher).forward(request, response);
+    }
+
+    // ===== Phiếu hỗ trợ trong hồ sơ khách (Task 12.2, SPEC 3) =====
+
+    @Test
+    public void detail_sales_canViewTickets_loadsTicketList() throws Exception {
+        User user = loginAs(PermissionService.ROLE_SALES, null);
+        when(permissionService.canViewCustomers(user)).thenReturn(true);
+        when(permissionService.canViewTickets(user)).thenReturn(true);
+        when(permissionService.isSales(user)).thenReturn(true);
+
+        when(request.getParameter("id")).thenReturn("5");
+        Enterprise ent = new Enterprise();
+        ent.setEnterpriseId(5);
+        when(customerService.findById(5)).thenReturn(ent);
+        List<TechnicalRequest> tickets = List.of(new TechnicalRequest());
+        when(ticketDAO.findByEnterpriseId(5)).thenReturn(tickets);
+
+        controller.doGet(request, response);
+
+        verify(request).setAttribute("canViewTickets", true);
+        verify(request).setAttribute("ticketList", tickets);
+        verify(dispatcher).forward(request, response);
+    }
+
+    @Test
+    public void detail_general_cannotViewTickets_doesNotLoadTicketList() throws Exception {
+        // Tổng hợp xem được hồ sơ khách nhưng không vào phiếu hỗ trợ: cờ false,
+        // không truy vấn phiếu và không đưa danh sách phiếu ra trang.
+        User user = loginAs(PermissionService.ROLE_GENERAL, null);
+        when(permissionService.canViewCustomers(user)).thenReturn(true);
+        when(permissionService.canViewTickets(user)).thenReturn(false);
+
+        when(request.getParameter("id")).thenReturn("5");
+        Enterprise ent = new Enterprise();
+        ent.setEnterpriseId(5);
+        when(customerService.findById(5)).thenReturn(ent);
+
+        controller.doGet(request, response);
+
+        verify(request).setAttribute("canViewTickets", false);
+        verify(ticketDAO, never()).findByEnterpriseId(anyInt());
+        verify(request, never()).setAttribute(eq("ticketList"), any());
+        verify(request).setAttribute("customer", ent);
         verify(dispatcher).forward(request, response);
     }
 }

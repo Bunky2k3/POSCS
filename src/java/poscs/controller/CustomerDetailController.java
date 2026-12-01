@@ -127,7 +127,13 @@ public class CustomerDetailController extends HttpServlet {
         request.setAttribute("customer", customer);
         request.setAttribute("contactList", customerDAO.findContactsByEnterpriseId(id));
         request.setAttribute("contractList", contractDAO.findByEnterpriseId(id));
-        request.setAttribute("ticketList", ticketDAO.findByEnterpriseId(id));
+        // SPEC 3: Tổng hợp xem được hồ sơ khách nhưng không vào phiếu hỗ trợ, nên
+        // không nạp phiếu của khách và trang ẩn cả tab Phiếu hỗ trợ kỹ thuật.
+        boolean canViewTickets = getPermissionService().canViewTickets(currentUser);
+        request.setAttribute("canViewTickets", canViewTickets);
+        if (canViewTickets) {
+            request.setAttribute("ticketList", ticketDAO.findByEnterpriseId(id));
+        }
         request.setAttribute("lifecycleEventList", getCustomerEvaluationService().getLifecycleEvents(id));
 
         List<String> roles = getCustomerService().findRolesOf(id);
