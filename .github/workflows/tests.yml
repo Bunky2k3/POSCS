@@ -210,3 +210,194 @@ jobs:
           name: js-test-results
           path: build/test/results/TEST-js.xml
           if-no-files-found: warn
+
+  # Dựng thử bộ Docker Compose trong deploy/ đúng như trên VPS (Task 11.1):
+  # build image, chạy ba container, rồi kiểm bằng deploy/smoke.sh. Máy dev
+  # không cài Docker, nên đây là nơi duy nhất các file trong deploy/ được chạy
+  # thật trước khi lên VPS. Job riêng: không cần JDK hay Ant trên runner (WAR
+  # được build ngay trong image), và khi đỏ thì tên job nói thẳng là hỏng ở
+  # phần đóng gói chứ không phải ở code.
+  docker:
+    name: docker compose (deploy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v5
+
+      # Người vận hành gọi thẳng deploy/smoke.sh trên VPS. Commit từ Windows
+      # (core.filemode=false) mà quên đặt bit chạy thì file vào git với mode
+      # 100644 và lệnh báo "Permission denied". Kiểm trước khi build cho lỗi
+      # hiện sớm, kèm cách sửa.
+      - name: Check deploy scripts are executable in git
+        run: |
+          mode="$(git ls-files -s deploy/smoke.sh | cut -d' ' -f1)"
+          echo "deploy/smoke.sh: mode ${mode:-khong co trong git}"
+          if [ "$mode" != 100755 ]; then
+            echo "deploy/smoke.sh phai co bit chay: git add --chmod=+x deploy/smoke.sh"
+            exit 1
+          fi
+
+      # .env dùng một lần: mật khẩu ngẫu nhiên, dữ liệu ở thư mục tạm của
+      # runner. MAIL_* là giá trị giả chỉ để compose không báo thiếu biến; job
+      # không gửi email nào.
+      - name: Create throwaway deploy/.env
+        run: |
+          root_pw="$(openssl rand -hex 24)"
+          app_pw="$(openssl rand -hex 24)"
+          mail_pw="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_pw"
+          echo "::add-mask::$app_pw"
+          echo "::add-mask::$mail_pw"
+          data_dir="$RUNNER_TEMP/poscs-data"
+          mkdir -p "$data_dir"
+          cat > deploy/.env <<EOF
+          MYSQL_ROOT_PASSWORD=$root_pw
+          DB_USER=poscs_app
+          DB_PASSWORD=$app_pw
+          MAIL_USERNAME=ci@example.invalid
+          MAIL_PASSWORD=$mail_pw
+          MAIL_FROM=
+          POSCS_DOMAIN=localhost
+          POSCS_DATA_DIR=$data_dir
+          EOF
+          chmod 600 deploy/.env
+          echo "POSCS_DATA_DIR=$data_dir" >> "$GITHUB_ENV"
+
+      - name: Build image
+        run: docker compose -f deploy/compose.yaml build
+
+      - name: Start MySQL and wait until healthy
+        run: docker compose -f deploy/compose.yaml up -d --wait --wait-timeout 240 mysql
+
+      # CSDL dùng một lần, chỉ trong CI: phần dữ liệu mẫu của schema.sql có
+      # sẵn tài khoản để thử đăng nhập. Production không nạp schema.sql mà
+      # khởi tạo theo Task 11.3.
+      - name: Load db/schema.sql into poscs_db
+        run: |
+          docker compose -f deploy/compose.yaml exec -T mysql \
+            sh -c 'exec mysql --default-character-set=utf8mb4 -uroot -p"$MYSQL_ROOT_PASSWORD" poscs_db' \
+            < db/schema.sql
+
+      # deploy/mysql/init/01-app-user.sh phải tạo tài khoản app với đúng bốn
+      # quyền đọc ghi trên poscs_db, không thêm quyền nào khác.
+      - name: Check app account privileges
+        run: |
+          result="$(docker compose -f deploy/compose.yaml exec -T mysql \
+            sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD"' <<'SQL'
+          SELECT
+            (SELECT IFNULL(GROUP_CONCAT(PRIVILEGE_TYPE ORDER BY PRIVILEGE_TYPE), '-')
+               FROM information_schema.SCHEMA_PRIVILEGES
+              WHERE GRANTEE = '''poscs_app''@''%''' AND TABLE_SCHEMA = 'poscs_db'),
+            (SELECT IFNULL(GROUP_CONCAT(PRIVILEGE_TYPE ORDER BY PRIVILEGE_TYPE), '-')
+               FROM information_schema.USER_PRIVILEGES
+              WHERE GRANTEE = '''poscs_app''@''%'''),
+            (SELECT COUNT(*) FROM information_schema.SCHEMA_PRIVILEGES
+              WHERE GRANTEE = '''poscs_app''@''%''' AND TABLE_SCHEMA <> 'poscs_db')
+            + (SELECT COUNT(*) FROM information_schema.TABLE_PRIVILEGES
+                WHERE GRANTEE = '''poscs_app''@''%''')
+            + (SELECT COUNT(*) FROM information_schema.COLUMN_PRIVILEGES
+                WHERE GRANTEE = '''poscs_app''@''%''');
+          SQL
+          )"
+          echo "poscs_db | toan cuc | quyen khac: $result"
+          expected="$(printf 'DELETE,INSERT,SELECT,UPDATE\tUSAGE\t0')"
+          if [ "$result" != "$expected" ]; then
+            echo "Quyen cua tai khoan app khac DELETE,INSERT,SELECT,UPDATE tren poscs_db."
+            exit 1
+          fi
+
+      - name: Start all containers
+        run: docker compose -f deploy/compose.yaml up -d
+
+      # Cả ba container phải đang chạy, và chỉ Caddy mở cổng ra máy chủ: 80 và
+      # 443. MySQL (3306) hay Tomcat (8080) mà lộ ra thì RemoteIpValve tin cả
+      # X-Forwarded-For giả.
+      - name: Check running containers and published ports
+        run: |
+          docker compose -f deploy/compose.yaml ps
+          docker compose -f deploy/compose.yaml ps --format json > "$RUNNER_TEMP/ps.json"
+          python3 - "$RUNNER_TEMP/ps.json" <<'PYCHECK'
+          import json, sys
+          raw = open(sys.argv[1], encoding="utf-8").read().strip()
+          # Bản compose cũ in một mảng JSON, bản mới in mỗi container một dòng.
+          items = json.loads(raw) if raw.startswith("[") else [json.loads(l) for l in raw.splitlines() if l.strip()]
+          states = {c["Service"]: c["State"] for c in items}
+          published = sorted({(c["Service"], p["PublishedPort"])
+                              for c in items for p in (c.get("Publishers") or [])
+                              if p.get("PublishedPort")})
+          print("Trang thai:", states)
+          print("Cong mo ra may chu:", published)
+          failed = False
+          for svc in ("mysql", "tomcat", "caddy"):
+              if states.get(svc) != "running":
+                  print("LOI  %s khong o trang thai running" % svc)
+                  failed = True
+          if {svc for svc, _ in published} != {"caddy"} or {port for _, port in published} != {80, 443}:
+              print("LOI  chi duoc mo cong 80 va 443, va chi o caddy")
+              failed = True
+          sys.exit(1 if failed else 0)
+          PYCHECK
+
+      # Cùng script người vận hành chạy trên VPS. Tài khoản admin nằm trong
+      # phần dữ liệu mẫu của db/schema.sql (Task 10.6), chỉ có ở CSDL dùng một
+      # lần này. smoke.sh tự dùng curl -k với https://localhost vì Caddy tự ký
+      # chứng chỉ cho localhost.
+      - name: Smoke test
+        env:
+          SMOKE_USER: admin
+          SMOKE_PASSWORD: Admin@123
+        run: deploy/smoke.sh https://localhost
+
+      # BR-01 khoá đăng nhập theo IP, nên Tomcat phải thấy IP thật của người
+      # dùng chứ không phải IP của Caddy, và người dùng không được tự khai IP
+      # qua X-Forwarded-For. Access log ghi theo lô (mặc định buffered) nên
+      # chờ tối đa 30 giây cho dòng của request thử xuất hiện.
+      - name: Check Tomcat sees the real client IP
+        run: |
+          caddy_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
+            "$(docker compose -f deploy/compose.yaml ps -q caddy)")"
+          curl -sk -o /dev/null -H 'X-Forwarded-For: 203.0.113.7' \
+            'https://localhost/POSCS/login.jsp?ci-ip-probe=1'
+          line=""
+          for _ in $(seq 1 30); do
+            line="$(cat "$POSCS_DATA_DIR"/logs/localhost_access_log.*.txt 2>/dev/null | grep 'ci-ip-probe=1' | tail -n 1 || true)"
+            [ -n "$line" ] && break
+            sleep 1
+          done
+          echo "IP cua Caddy: $caddy_ip"
+          echo "Dong access log: $line"
+          ip="${line%% *}"
+          if [ -z "$line" ] || [ "$ip" = "$caddy_ip" ] || [ "$ip" = "203.0.113.7" ]; then
+            echo "Access log khong ghi IP that cua nguoi dung (RemoteIpValve hoac Caddy cau hinh sai)."
+            exit 1
+          fi
+
+      # docker stop phải để Tomcat dừng êm, không bị kill sau 10 giây (mã 137),
+      # và các dòng báo dừng, kể cả dòng cuối cùng, phải vào logs/catalina.out:
+      # file trang Nhật ký hệ thống đọc (NFR-17), đồng thời ra docker logs.
+      - name: Check catalina.out and graceful stop
+        run: |
+          out="$POSCS_DATA_DIR/logs/catalina.out"
+          grep -q 'Server startup in' "$out" || { echo "catalina.out khong co log khoi dong Tomcat"; exit 1; }
+          start=$(date +%s)
+          docker compose -f deploy/compose.yaml stop tomcat
+          elapsed=$(( $(date +%s) - start ))
+          code="$(docker inspect -f '{{.State.ExitCode}}' "$(docker compose -f deploy/compose.yaml ps -aq tomcat)")"
+          echo "Dung tomcat mat ${elapsed} giay, ma thoat $code"
+          if [ "$code" = 137 ]; then
+            echo "Tomcat bi kill thay vi dung em."
+            exit 1
+          fi
+          tail -n 8 "$out"
+          for msg in 'Stopping service \[Catalina\]' 'Destroying ProtocolHandler'; do
+            grep -q "$msg" "$out" || { echo "catalina.out thieu dong: $msg"; exit 1; }
+            docker compose -f deploy/compose.yaml logs --no-color tomcat | grep -q "$msg" \
+              || { echo "docker logs thieu dong: $msg"; exit 1; }
+          done
+
+      - name: Show container logs on failure
+        if: failure()
+        run: |
+          docker compose -f deploy/compose.yaml ps -a || true
+          docker compose -f deploy/compose.yaml logs --no-color --timestamps || true
