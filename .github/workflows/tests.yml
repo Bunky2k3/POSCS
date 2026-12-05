@@ -353,6 +353,10 @@ jobs:
       # dùng chứ không phải IP của Caddy, và người dùng không được tự khai IP
       # qua X-Forwarded-For. Access log ghi theo lô (mặc định buffered) nên
       # chờ tối đa 30 giây cho dòng của request thử xuất hiện.
+      #
+      # Đọc bằng sudo: catalina.sh đặt umask 0027, nên file Tomcat ghi vào
+      # logs/ là của root trong container với quyền 640, user runner không
+      # đọc được (lần chạy đầu đỏ vì vậy, không phải vì sai IP).
       - name: Check Tomcat sees the real client IP
         run: |
           caddy_ip="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' \
@@ -361,7 +365,8 @@ jobs:
             'https://localhost/POSCS/login.jsp?ci-ip-probe=1'
           line=""
           for _ in $(seq 1 30); do
-            line="$(cat "$POSCS_DATA_DIR"/logs/localhost_access_log.*.txt 2>/dev/null | grep 'ci-ip-probe=1' | tail -n 1 || true)"
+            line="$(sudo sh -c 'cat "$1"/logs/localhost_access_log.*.txt' _ "$POSCS_DATA_DIR" 2>/dev/null \
+              | grep 'ci-ip-probe=1' | tail -n 1 || true)"
             [ -n "$line" ] && break
             sleep 1
           done
@@ -370,16 +375,18 @@ jobs:
           ip="${line%% *}"
           if [ -z "$line" ] || [ "$ip" = "$caddy_ip" ] || [ "$ip" = "203.0.113.7" ]; then
             echo "Access log khong ghi IP that cua nguoi dung (RemoteIpValve hoac Caddy cau hinh sai)."
+            sudo ls -l "$POSCS_DATA_DIR/logs" || true
             exit 1
           fi
 
       # docker stop phải để Tomcat dừng êm, không bị kill sau 10 giây (mã 137),
       # và các dòng báo dừng, kể cả dòng cuối cùng, phải vào logs/catalina.out:
       # file trang Nhật ký hệ thống đọc (NFR-17), đồng thời ra docker logs.
+      # Đọc file bằng sudo, cùng lý do với bước trên.
       - name: Check catalina.out and graceful stop
         run: |
           out="$POSCS_DATA_DIR/logs/catalina.out"
-          grep -q 'Server startup in' "$out" || { echo "catalina.out khong co log khoi dong Tomcat"; exit 1; }
+          sudo grep -q 'Server startup in' "$out" || { echo "catalina.out khong co log khoi dong Tomcat"; sudo ls -l "$POSCS_DATA_DIR/logs" || true; exit 1; }
           start=$(date +%s)
           docker compose -f deploy/compose.yaml stop tomcat
           elapsed=$(( $(date +%s) - start ))
@@ -389,9 +396,9 @@ jobs:
             echo "Tomcat bi kill thay vi dung em."
             exit 1
           fi
-          tail -n 8 "$out"
+          sudo tail -n 8 "$out"
           for msg in 'Stopping service \[Catalina\]' 'Destroying ProtocolHandler'; do
-            grep -q "$msg" "$out" || { echo "catalina.out thieu dong: $msg"; exit 1; }
+            sudo grep -q "$msg" "$out" || { echo "catalina.out thieu dong: $msg"; exit 1; }
             docker compose -f deploy/compose.yaml logs --no-color tomcat | grep -q "$msg" \
               || { echo "docker logs thieu dong: $msg"; exit 1; }
           done
