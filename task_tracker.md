@@ -18,7 +18,7 @@
 
 ## Cách ghi một task mới
 
-Dòng task viết như các task bên dưới (`**Task X.X:** <Tên task>`), kèm các dòng con sau. Các dòng con này là chỗ lấy nội dung điền vào bộ prompt 4 bước (Code, QA, Fix, Commit):
+Dòng task viết như các task bên dưới (`**Task X.X:** <Tên task>`), kèm các dòng con sau. Các dòng con này là chỗ lấy nội dung điền vào bộ prompt 4 bước (Code hoặc Doc, QA, Fix, Commit) ở `docs/PROMPTS.md`:
 
 - **UC:** `UC-xx` (ghi "không có" nếu task không gắn UC).
 - **BR / MSG / NFR:** các mã trong `docs/SPEC.md` mà task phải đáp ứng.
@@ -27,7 +27,8 @@ Dòng task viết như các task bên dưới (`**Task X.X:** <Tên task>`), kè
 - **Không đụng:** file hoặc phần nằm ngoài phạm vi task.
 - **Lưu ý:** bối cảnh, lệnh đặc biệt, điều kiện phải dừng lại hỏi.
 - **Xong khi:** tiêu chí riêng, ngoài "Tiêu chí hoàn thành chung" ở trên.
-- **Nhánh:** `<type>/task-X.X-<tên-ngắn>` (không làm trên `main`).
+- **Nhánh:** `<type>/task-X.X-<tên-ngắn>` (không làm trên `main`). Task tài liệu dùng `docs/...`: agent gọi `doc` thay cho `code`.
+- **Nhánh gốc:** chỉ ghi khi không tách từ `main`, tức sửa lỗi gấp trên bản đang chạy: `release/vX.Y` (mục 2 "Sửa lỗi gấp" cuối `task_tracker_deploy.md`).
 - **Commit:** `<type>(<module>): <mô tả ngắn> (Task X.X)`.
 
 ## Quyết định đã chốt
