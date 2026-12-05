@@ -1,0 +1,111 @@
+# POSCS chạy bằng Docker Compose (Task 11.1): MySQL, Tomcat chạy WAR, Caddy lo HTTPS.
+#
+# Chạy từ thư mục gốc repo:
+#   docker compose -f deploy/compose.yaml up -d --build
+# Biến lấy từ deploy/.env (chép từ deploy/.env.example). Compose tự đọc file
+# .env nằm cạnh file này; thiếu biến bắt buộc thì mọi lệnh compose dừng và báo.
+#
+# Chỉ Caddy mở cổng ra máy chủ (80, 443). MySQL và Tomcat chỉ nằm trong mạng
+# riêng của Compose: cổng 8080 mà mở ra ngoài thì RemoteIpValve tin cả
+# X-Forwarded-For giả (xem deploy/tomcat/server.xml), người dùng giả được IP.
+#
+# Chỉ chạy MỘT bản Tomcat: phiên đăng nhập, bộ đếm đăng nhập sai và
+# NotificationScheduler đều nằm trong bộ nhớ của tiến trình.
+#
+# Dữ liệu nằm ở thư mục thật trên máy chủ dưới ${POSCS_DATA_DIR} (mặc định
+# /srv/poscs), không dùng volume có tên, để sao lưu và xoay log làm thẳng trên
+# thư mục (Task 11.4). Docker tự tạo các thư mục còn thiếu.
+#   mysql/    dữ liệu MySQL
+#   uploads/  file tải lên: logo khách hàng, ảnh và catalogue sản phẩm, ảnh đại diện
+#   logs/     log Tomcat: catalina.out, access log, log theo ngày
+#   caddy/    chứng chỉ HTTPS và cấu hình Caddy
+
+name: poscs
+
+# Log của container (docker logs) xoay theo kích thước, không để đầy đĩa VPS.
+# Bản đầy đủ lâu dài của Tomcat nằm ở logs/catalina.out.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  mysql:
+    image: mysql:8.4.13
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+07:00
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Thieu MYSQL_ROOT_PASSWORD trong deploy/.env}
+      # Chỉ để deploy/mysql/init/01-app-user.sh tạo tài khoản app ở lần khởi tạo đầu.
+      DB_USER: ${DB_USER:?Thieu DB_USER trong deploy/.env}
+      DB_PASSWORD: ${DB_PASSWORD:?Thieu DB_PASSWORD trong deploy/.env}
+      TZ: Asia/Ho_Chi_Minh
+    volumes:
+      - ${POSCS_DATA_DIR:-/srv/poscs}/mysql:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Hỏi qua TCP chứ không qua socket: lần khởi tạo đầu, MySQL chạy một bản
+      # tạm chỉ nghe socket để chạy script khởi tạo; TCP trả lời được mới chắc
+      # bản thật đã lên. mysqladmin ping trả 0 cả khi bị từ chối đăng nhập,
+      # miễn máy chủ đang chạy, nên không cần mật khẩu.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 120s
+    logging: *default-logging
+
+  tomcat:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # Chỉ chờ lúc chạy bằng compose. Máy chủ khởi động lại thì Docker tự bật
+    # các container không theo thứ tự này; ứng dụng vẫn chịu được vì pool kết
+    # nối không đòi CSDL sẵn sàng lúc khởi động (DBContext).
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # Cùng tham số kết nối với job test của CI. Không SSL vì MySQL chỉ nằm
+      # trong mạng riêng của Compose.
+      DB_URL: "jdbc:mysql://mysql:3306/poscs_db?allowPublicKeyRetrieval=true&useSSL=false"
+      DB_USER: ${DB_USER:?Thieu DB_USER trong deploy/.env}
+      DB_PASSWORD: ${DB_PASSWORD:?Thieu DB_PASSWORD trong deploy/.env}
+      # Bắt buộc: thiếu MAIL_USERNAME hoặc MAIL_PASSWORD thì EmailUtil chạy chế
+      # độ DEV và ghi mã OTP vào log, mà log này Admin đọc được trên trang
+      # Nhật ký hệ thống.
+      MAIL_USERNAME: ${MAIL_USERNAME:?Thieu MAIL_USERNAME trong deploy/.env}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:?Thieu MAIL_PASSWORD trong deploy/.env}
+      # Để trống thì dùng MAIL_USERNAME. Không truyền chuỗi rỗng: EmailUtil chỉ
+      # lấy MAIL_USERNAME khi biến MAIL_FROM không tồn tại.
+      MAIL_FROM: ${MAIL_FROM:-${MAIL_USERNAME}}
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - ${POSCS_DATA_DIR:-/srv/poscs}/uploads:/data/uploads
+      # ${catalina.base}/logs: trang Nhật ký hệ thống đọc file ở đây (NFR-17).
+      - ${POSCS_DATA_DIR:-/srv/poscs}/logs:/usr/local/tomcat/logs
+    # Không có "ports": cổng 8080 chỉ Caddy gọi tới, qua mạng riêng của Compose.
+    logging: *default-logging
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    depends_on:
+      - tomcat
+    environment:
+      POSCS_DOMAIN: ${POSCS_DOMAIN:?Thieu POSCS_DOMAIN trong deploy/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+      # HTTP/3 (QUIC) đi qua UDP cùng cổng 443.
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${POSCS_DATA_DIR:-/srv/poscs}/caddy/data:/data
+      - ${POSCS_DATA_DIR:-/srv/poscs}/caddy/config:/config
+    logging: *default-logging

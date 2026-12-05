@@ -1,0 +1,16 @@
+# Caddy đứng trước Tomcat (Task 11.1): tự cấp và gia hạn chứng chỉ HTTPS cho
+# tên miền (NFR-12), tự chuyển http sang https.
+# Tên miền lấy từ biến POSCS_DOMAIN trong deploy/.env. Với "localhost" Caddy
+# tự ký chứng chỉ (chỉ dùng để thử, như job CI docker).
+
+{$POSCS_DOMAIN} {
+	# Chỉ đúng đường dẫn "/" (Caddy so khớp chính xác) chuyển sang ứng dụng;
+	# mọi đường dẫn khác, kể cả /POSCS/..., đi thẳng tới Tomcat.
+	redir / /POSCS/
+
+	# Không khai trusted_proxies: Caddy bỏ X-Forwarded-For do trình duyệt tự
+	# gửi và tự ghi IP của kết nối thật, nên người dùng không giả được IP để
+	# lách khoá đăng nhập (BR-01). Caddy cũng gửi X-Forwarded-Proto: https;
+	# RemoteIpValve trong deploy/tomcat/server.xml đọc hai header này.
+	reverse_proxy tomcat:8080
+}
