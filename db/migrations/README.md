@@ -80,3 +80,60 @@ v1__add_total_value__ndat2003.sql   (lowercase v)
 They describe the same end state; `schema.sql` is just a convenience
 snapshot that must be kept in sync by hand whenever a migration is
 added (see step 6 above).
+
+## Production
+
+The production database (Docker Compose on the VPS, see `deploy/`) starts
+empty: no test accounts, no sample customers, contracts or tickets. Three
+rules follow from that.
+
+1. **Mark sample-data files.** A migration that only seeds sample or test
+   data (demo customers, contracts, tickets, test accounts and anything
+   hanging off them) must have this as its **very first line**, before
+   any other comment:
+   ```sql
+   -- poscs:demo-only
+   ```
+   Production skips every file marked this way. Because the whole file is
+   skipped, **never mix sample data with a schema change** in one file:
+   put the `ALTER TABLE` / `CREATE TABLE` in one migration and the sample
+   rows in a second, marked one. Reference data production also needs
+   (roles, departments, provinces, the product catalog...) is not sample
+   data and is not marked.
+
+   Marked today: `V9`, `V12`, `V15`, `V30`, `V33`, `V41`, `V46`. Some
+   older files (`V28`, `V29`, `V31`, `V32`, `V34`) create tables or
+   columns *and* insert sample rows; they predate this rule and stay
+   unmarked.
+
+2. **Apply with `deploy/db/migrate.sh`, database first.** On the server,
+   run it from the repo root after taking a backup and **before** the new
+   code goes live:
+   ```bash
+   deploy/db/migrate.sh --status   # list what would be applied, change nothing
+   deploy/db/migrate.sh            # apply everything not yet in schema_migrations
+   ```
+   It runs `mysql` as root inside the `mysql` container, applies files in
+   numeric order (`V10` after `V9`), skips files already recorded in
+   `schema_migrations` and files marked `-- poscs:demo-only`, and stops
+   at the first file that fails, removing that file's `schema_migrations`
+   row so the next run retries it. MySQL commits every DDL statement on
+   its own, so a file that fails halfway may have already changed part of
+   the schema: the script does not undo that, fix it by hand (or restore
+   the backup) and run again.
+
+   A database freshly built from `schema.sql` has the full structure but
+   an empty `schema_migrations`; run `deploy/db/migrate.sh --baseline`
+   once to record every existing file without running it.
+
+   The script refuses to run while the folder contains a `.sql` file
+   that breaks the naming convention above (other than the sample
+   `V{version}__...` file), so a misnamed migration cannot be silently
+   left out.
+
+3. **Within one release, migrations only add.** New columns and new
+   tables are fine. Dropping or renaming a column or table that the
+   running code still uses must be split over two releases: the first
+   stops using it, the second removes it. The database is always updated
+   before the code, so for a short while the old code runs on the new
+   schema.

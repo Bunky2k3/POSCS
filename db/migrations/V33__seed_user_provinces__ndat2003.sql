@@ -1,3 +1,4 @@
+-- poscs:demo-only
 -- Gieo phân công địa bàn cho đội Sales: ai cầm tỉnh nào.
 --
 -- Bảng user_provinces dựng từ V19 nhưng CHƯA BAO GIỜ có một dòng nào. Cho tới

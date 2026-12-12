@@ -1,3 +1,4 @@
+-- poscs:demo-only
 -- Seeds 12 employee accounts across the three non-Admin roles, so a fresh setup has enough users to exercise things a single account per role cannot: assignee/owner dropdowns and filters, ticket assignment, the employee list's pagination (PAGE_SIZE = 10 -> 2 pages), the role filter, and the Active/Inactive status filter. `sales6` is seeded Inactive on purpose to cover the Inactive filter, the Unban flow (UC-29), and the "account locked" message on the login screen.
 --
 -- No Admin account is seeded here, deliberately: this repository is public and

@@ -1,3 +1,4 @@
+-- poscs:demo-only
 -- Old customers/contracts/tickets were disconnected demo data (laptops, printers -- unrelated to POSTEF's real catalog) left over from earlier iterations of the DB. Wipes enterprises/contracts/technicalrequests (and everything hanging off them) and reseeds a consistent demo set: 12 enterprises, contacts, contracts with real POSTEF product line items, payments, relationship lifecycle events, and support tickets -- all tied to the real seeded users (admin/sales1/kythuat1/cskh1).
 
 INSERT INTO schema_migrations (version) VALUES ('V9__reseed_demo_customers_contracts_tickets__ndat2003');
