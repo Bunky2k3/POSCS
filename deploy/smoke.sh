@@ -16,6 +16,10 @@
 #      lịch sử lệnh). Ví dụ:
 #        read -rsp 'Mat khau: ' SMOKE_PASSWORD; echo; export SMOKE_PASSWORD
 #        SMOKE_USER=admin deploy/smoke.sh https://<tên miền>
+#      Tài khoản còn mật khẩu tạm (admin vừa tạo bằng deploy/db/init-prod.sh,
+#      Task 11.3) không vào được dashboard mà bị chuyển sang trang đổi mật
+#      khẩu. Muốn kiểm đúng điều đó thì đặt thêm SMOKE_EXPECT_PASSWORD_CHANGE=1:
+#      khi ấy vào được dashboard mới là hỏng.
 #
 # Với https://localhost hoặc https://127.0.0.1, chứng chỉ do Caddy tự ký nên bỏ
 # qua kiểm chứng chỉ (curl -k); với tên miền thật, chứng chỉ phải hợp lệ.
@@ -142,8 +146,23 @@ else
         # Đăng nhập đúng hay sai đều trả 302, chỉ khác đích chuyển hướng.
         if [[ "$code" == 302 && "$target" == "$base/POSCS/dashboard" ]]; then
             read -r dcode dtarget <<<"$(status_and_target -c "$jar" -b "$jar" "$base/POSCS/dashboard")"
-            if [[ "$dcode" == 200 ]]; then
+            # Đích AuthenticationFilter ép tới khi tài khoản còn mật khẩu tạm.
+            change_url="$base/POSCS/changePassword.jsp?onboarding=1"
+            if [[ "${SMOKE_EXPECT_PASSWORD_CHANGE:-}" == 1 ]]; then
+                if [[ "$dcode" == 302 && "$dtarget" == "$change_url" ]]; then
+                    read -r pcode ptarget <<<"$(status_and_target -c "$jar" -b "$jar" "$change_url")"
+                    if [[ "$pcode" == 200 ]]; then
+                        ok "Dang nhap $SMOKE_USER (mat khau tam): dashboard chuyen sang $dtarget, trang doi mat khau tra 200"
+                    else
+                        fail "Dang nhap $SMOKE_USER (mat khau tam): trang doi mat khau tra $pcode chuyen sang '${ptarget}'"
+                    fi
+                else
+                    fail "Dang nhap $SMOKE_USER: can bi chuyen sang trang doi mat khau, nhung dashboard tra $dcode chuyen sang '${dtarget}'"
+                fi
+            elif [[ "$dcode" == 200 ]]; then
                 ok "Dang nhap $SMOKE_USER: $code chuyen sang $target, dashboard tra 200"
+            elif [[ "$dcode" == 302 && "$dtarget" == "$change_url" ]]; then
+                fail "Dang nhap $SMOKE_USER: tai khoan con mat khau tam, bi chuyen sang trang doi mat khau (doi mat khau truoc, hoac dat SMOKE_EXPECT_PASSWORD_CHANGE=1)"
             else
                 fail "Dang nhap $SMOKE_USER: $code chuyen sang $target, nhung dashboard tra $dcode chuyen sang '${dtarget}'"
             fi

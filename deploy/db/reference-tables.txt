@@ -1,0 +1,23 @@
+# Các bảng DANH MỤC: production cần dữ liệu gieo sẵn của chúng ngay từ đầu
+# (Task 11.3). deploy/db/init-prod.sh chép dữ liệu của ĐÚNG các bảng này từ
+# db/schema.sql sang poscs_db; mọi bảng khác production để trống (users,
+# addresses, enterprises, enterprise_roles, user_provinces, contracts và các
+# bảng con, phiếu hỗ trợ, thông báo...).
+#
+# Mỗi dòng: <tên bảng>  # <lý do>. Dòng trống và phần sau dấu # được bỏ qua.
+#
+# Thêm bảng danh mục mới: gieo dữ liệu trong db/schema.sql và trong một file
+# migration thường (không đánh dấu "-- poscs:demo-only"), rồi thêm tên bảng
+# vào đây. Bảng trong danh sách không được trỏ khoá ngoại (có giá trị) sang
+# bảng ngoài danh sách: init-prod.sh gặp thì dừng.
+
+roles                      # vai trò Admin, Sales, Tổng hợp: tài khoản nào cũng phải có vai
+departments                # phòng ban: Ban giám đốc, Kinh doanh, Tổng hợp
+provinces                  # tỉnh, thành: địa chỉ và địa bàn của Sales
+districts                  # xã, phường theo tỉnh: địa chỉ khách hàng, nhân viên
+productcategories          # nhóm sản phẩm POSTEF
+products                   # danh mục sản phẩm POSTEF: chọn hàng hoá cho hợp đồng
+productimages              # ảnh sản phẩm (link ngoài, không chép file)
+productcatalogues          # catalogue sản phẩm (link ngoài, không chép file)
+customer_evaluation_rules  # ngưỡng xếp hạng khách hàng
+branch_info                # dòng duy nhất của trang Thông tin chi nhánh (chỉ có chức vụ gieo sẵn)

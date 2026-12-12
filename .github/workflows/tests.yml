@@ -232,7 +232,7 @@ jobs:
       - name: Check deploy scripts are executable in git
         run: |
           failed=0
-          for script in deploy/smoke.sh deploy/db/migrate.sh; do
+          for script in deploy/smoke.sh deploy/db/migrate.sh deploy/db/init-prod.sh; do
             mode="$(git ls-files -s "$script" | cut -d' ' -f1)"
             echo "$script: mode ${mode:-khong co trong git}"
             if [ "$mode" != 100755 ]; then
@@ -274,39 +274,69 @@ jobs:
       - name: Start MySQL and wait until healthy
         run: docker compose -f deploy/compose.yaml up -d --wait --wait-timeout 240 mysql
 
-      # CSDL dùng một lần, chỉ trong CI: phần dữ liệu mẫu của schema.sql có
-      # sẵn tài khoản để thử đăng nhập. Production không nạp schema.sql mà
-      # khởi tạo theo Task 11.3.
-      - name: Load db/schema.sql into poscs_db
+      # Khởi tạo CSDL đúng như trên VPS (Task 11.3): deploy/db/init-prod.sh dựng
+      # poscs_db trống kèm danh mục và một tài khoản admin mật khẩu tạm. Mật
+      # khẩu tạm lấy từ stdout của script, che khỏi log rồi cất cho bước smoke
+      # test (CSDL và mật khẩu này chỉ sống trong lượt chạy CI).
+      - name: Initialise production database (init-prod.sh)
         run: |
-          docker compose -f deploy/compose.yaml exec -T mysql \
-            sh -c 'exec mysql --default-character-set=utf8mb4 -uroot -p"$MYSQL_ROOT_PASSWORD" poscs_db' \
-            < db/schema.sql
+          out="$(deploy/db/init-prod.sh --admin-email ci-admin@example.com)"
+          temp_pw="$(printf '%s\n' "$out" | sed -n 's/^Mat khau tam: //p')"
+          if [ -z "$temp_pw" ]; then
+            echo "init-prod.sh khong in dong 'Mat khau tam:'."
+            exit 1
+          fi
+          echo "::add-mask::$temp_pw"
+          printf '%s\n' "$out" | grep -v '^Mat khau tam: '
+          if [ "${#temp_pw}" -lt 16 ]; then
+            echo "Mat khau tam ngan hon 16 ky tu."
+            exit 1
+          fi
+          echo "ADMIN_TEMP_PASSWORD=$temp_pw" >> "$GITHUB_ENV"
 
-      # deploy/db/migrate.sh (Task 11.2) trên CSDL thật trong container. CSDL
-      # vừa dựng từ schema.sql có đủ cấu trúc nhưng sổ schema_migrations trống:
-      # --baseline ghi sổ mà không chạy file nào, sau đó --status phải rỗng.
-      # Các file "-- poscs:demo-only" không được vào sổ kể cả khi baseline.
-      - name: Migration script, baseline then nothing pending
+      # Production khởi đầu: đúng một tài khoản (admin, phải đổi mật khẩu, băm
+      # jBCrypt $2a$), các bảng danh mục có dữ liệu, mọi bảng nghiệp vụ trống,
+      # CSDL tạm đã xoá, sổ migration đủ (không có dòng của file dữ liệu mẫu).
+      - name: Check initialised database
         run: |
           sql() {
             docker compose -f deploy/compose.yaml exec -T mysql \
-              sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" poscs_db' <<<"$1"
+              sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" --default-character-set=utf8mb4 poscs_db' <<<"$1"
           }
-          before="$(deploy/db/migrate.sh --status)"
-          echo "Truoc baseline: $(printf '%s\n' "$before" | grep -c .) file cho ap"
-          if [ -z "$before" ]; then
-            echo "So trong ma --status khong liet ke file nao."
-            exit 1
-          fi
-          deploy/db/migrate.sh --baseline
-          after="$(deploy/db/migrate.sh --status)"
-          if [ -n "$after" ]; then
-            echo "Sau --baseline van con file cho ap:"
-            printf '%s\n' "$after"
-            exit 1
-          fi
-          # Số dòng sổ = số file hợp lệ trừ các file dữ liệu mẫu.
+          fail() { echo "LOI  $*"; exit 1; }
+
+          admin="$(sql "SELECT u.user_id, u.username, u.must_change_password, u.is_deleted, r.role_name,
+                               d.department_name, LEFT(u.password_hash, 4), u.personal_email, u.hire_date = CURDATE()
+                          FROM users u JOIN roles r ON r.role_id = u.role_id
+                          JOIN departments d ON d.department_id = u.department_id")"
+          echo "users: $admin"
+          expected="$(printf '1\tadmin\t1\t0\tAdmin\tBan giám đốc\t$2a$\tci-admin@example.com\t1')"
+          [ "$admin" = "$expected" ] || fail "bang users khong phai dung mot tai khoan admin phai doi mat khau"
+
+          for table in enterprises contracts technicalrequests user_provinces addresses notifications; do
+            n="$(sql "SELECT COUNT(*) FROM \`$table\`")"
+            echo "$table: $n"
+            [ "$n" = 0 ] || fail "$table phai trong"
+          done
+          tables="$(sed -e 's/#.*//' -e 's/[[:space:]]//g' deploy/db/reference-tables.txt | grep .)"
+          [ "$(printf '%s\n' "$tables" | wc -l)" = 10 ] || fail "reference-tables.txt khong con dung 10 bang"
+          for table in $tables; do
+            n="$(sql "SELECT COUNT(*) FROM \`$table\`")"
+            echo "$table: $n"
+            [ "$n" -gt 0 ] || fail "bang danh muc $table khong co du lieu"
+          done
+          [ "$(sql "SELECT HEX(department_name) FROM departments ORDER BY department_id LIMIT 1")" \
+              = "$(printf 'Ban giám đốc' | od -An -tx1 | tr -d ' \n' | tr 'a-f' 'A-F')" ] \
+            || fail "chu tieng Viet bi sai ma khi chep du lieu danh muc"
+          [ "$(sql "SELECT COUNT(*) FROM branch_info WHERE updated_by IS NOT NULL")" = 0 ] \
+            || fail "branch_info tro toi tai khoan khong ton tai"
+          [ "$(sql "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = 'poscs_seed_tmp'")" = 0 ] \
+            || fail "CSDL tam poscs_seed_tmp chua duoc xoa"
+
+          # init-prod.sh đã tự chạy migrate.sh --baseline: không còn file nào chờ
+          # áp, và số dòng sổ = số file hợp lệ trừ các file dữ liệu mẫu.
+          pending="$(deploy/db/migrate.sh --status)"
+          [ -z "$pending" ] || fail "van con file migration cho ap: $pending"
           expected=0
           for f in db/migrations/V[0-9]*__*.sql; do
             if [ "$(head -n 1 "$f" | tr -d '\r')" != "-- poscs:demo-only" ]; then
@@ -317,9 +347,41 @@ jobs:
           demo="$(sql "SELECT COUNT(*) FROM schema_migrations WHERE version LIKE 'V46\_\_%' OR version LIKE 'V12\_\_%'")"
           echo "So: $recorded dong, mong doi $expected; dong cua file du lieu mau (V12, V46): $demo"
           if [ "$recorded" != "$expected" ] || [ "$demo" != 0 ]; then
-            echo "So sau baseline khong khop."
+            fail "so migration sau khi khoi tao khong khop"
+          fi
+          echo "OK"
+
+      # Chạy lần hai trên CSDL đã có bảng: script phải từ chối (mã khác 0),
+      # không in mật khẩu mới và không đổi gì trong CSDL.
+      - name: init-prod.sh refuses to run on a non-empty database
+        run: |
+          snapshot() {
+            docker compose -f deploy/compose.yaml exec -T mysql \
+              sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" poscs_db' <<'SQL'
+          SELECT COUNT(*), MAX(user_id), MD5(GROUP_CONCAT(password_hash)), MAX(updated_at) FROM users;
+          SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'poscs_db';
+          SELECT COUNT(*) FROM products;
+          SELECT COUNT(*) FROM schema_migrations;
+          SQL
+          }
+          before="$(snapshot)"
+          code=0
+          out="$(deploy/db/init-prod.sh --admin-email someone-else@example.com)" || code=$?
+          echo "Ma thoat: $code"
+          if [ "$code" = 0 ]; then
+            echo "LOI  init-prod.sh chay lan hai ma van thoat 0"
             exit 1
           fi
+          if printf '%s\n' "$out" | grep -q 'Mat khau tam'; then
+            echo "LOI  lan hai van in mat khau tam"
+            exit 1
+          fi
+          after="$(snapshot)"
+          if [ "$before" != "$after" ]; then
+            echo "LOI  du lieu doi sau lan chay thu hai"
+            exit 1
+          fi
+          echo "OK"
 
       # Áp thật bằng file giả trong thư mục tạm (--dir), không đụng
       # db/migrations. Tên V9 và V10 để bắt lỗi sắp theo chữ: V10 sửa bảng do
@@ -409,7 +471,7 @@ jobs:
           [ "$code" != 0 ] || fail "thu muc co file sai ten ma script van chay"
           has_table ci_after && fail "script ap file du thu muc co file sai ten"
 
-          # Trả CSDL về như sau baseline, để các bước sau chạy trên đúng schema.sql.
+          # Trả CSDL về như sau init-prod.sh, để các bước sau chạy trên đúng cấu trúc.
           sql "DROP TABLE IF EXISTS ci_probe, ci_demo, ci_half, ci_never, ci_after;
                DELETE FROM schema_migrations WHERE version LIKE '%\_\_ci';"
           [ -z "$(deploy/db/migrate.sh --status)" ] || fail "sau khi don, --status khong rong"
@@ -475,14 +537,16 @@ jobs:
           sys.exit(1 if failed else 0)
           PYCHECK
 
-      # Cùng script người vận hành chạy trên VPS. Tài khoản admin nằm trong
-      # phần dữ liệu mẫu của db/schema.sql (Task 10.6), chỉ có ở CSDL dùng một
-      # lần này. smoke.sh tự dùng curl -k với https://localhost vì Caddy tự ký
-      # chứng chỉ cho localhost.
+      # Cùng script người vận hành chạy trên VPS. Tài khoản admin do
+      # init-prod.sh tạo còn mật khẩu tạm: đăng nhập được nhưng phải bị chuyển
+      # sang trang đổi mật khẩu (đường dẫn trong AuthenticationFilter), chưa
+      # vào được dashboard. smoke.sh tự dùng curl -k với https://localhost vì
+      # Caddy tự ký chứng chỉ cho localhost.
       - name: Smoke test
         env:
           SMOKE_USER: admin
-          SMOKE_PASSWORD: Admin@123
+          SMOKE_PASSWORD: ${{ env.ADMIN_TEMP_PASSWORD }}
+          SMOKE_EXPECT_PASSWORD_CHANGE: '1'
         run: deploy/smoke.sh https://localhost
 
       # BR-01 khoá đăng nhập theo IP, nên Tomcat phải thấy IP thật của người
