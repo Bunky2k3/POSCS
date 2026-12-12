@@ -48,3 +48,7 @@ replay_pid*
 # Python bytecode của script trong tools/
 __pycache__/
 *.pyc
+
+# Biến môi trường thật của Docker Compose trên máy chủ (mật khẩu CSDL, email):
+# chỉ deploy/.env.example được vào git (Task 11.1).
+/deploy/.env

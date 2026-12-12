@@ -1,0 +1,18 @@
+# Ngữ cảnh build của Dockerfile (Task 11.1): bỏ những gì `ant dist` không cần.
+# Bỏ thêm thư mục nào thì build lại image để chắc `ant dist` vẫn chạy được.
+.git
+build
+dist
+docs
+tools
+nbproject/private
+
+# Mật khẩu thật: không bao giờ được vào ngữ cảnh build hay image.
+deploy/.env
+
+# File log ở bất kỳ đâu.
+**/*.log
+
+# File .class lẻ do IDE biên dịch ngay trong src/ (đã có trong .gitignore):
+# WAR chỉ được chứa bản javac vừa dựng trong tầng build.
+src/**/*.class
