@@ -1,3 +1,4 @@
+-- poscs:demo-only
 -- Gieo lại toàn bộ dữ liệu HỢP ĐỒNG cho khớp nghiệp vụ đã thêm từ V23 tới V29.
 --
 -- Bộ hợp đồng đang có ra đời trước khi hệ thống biết tới trục tiến độ (V24),

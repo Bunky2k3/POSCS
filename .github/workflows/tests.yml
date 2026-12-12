@@ -225,18 +225,22 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # Người vận hành gọi thẳng deploy/smoke.sh trên VPS. Commit từ Windows
-      # (core.filemode=false) mà quên đặt bit chạy thì file vào git với mode
-      # 100644 và lệnh báo "Permission denied". Kiểm trước khi build cho lỗi
-      # hiện sớm, kèm cách sửa.
+      # Người vận hành gọi thẳng các script trong deploy/ trên VPS. Commit từ
+      # Windows (core.filemode=false) mà quên đặt bit chạy thì file vào git với
+      # mode 100644 và lệnh báo "Permission denied". Kiểm trước khi build cho
+      # lỗi hiện sớm, kèm cách sửa.
       - name: Check deploy scripts are executable in git
         run: |
-          mode="$(git ls-files -s deploy/smoke.sh | cut -d' ' -f1)"
-          echo "deploy/smoke.sh: mode ${mode:-khong co trong git}"
-          if [ "$mode" != 100755 ]; then
-            echo "deploy/smoke.sh phai co bit chay: git add --chmod=+x deploy/smoke.sh"
-            exit 1
-          fi
+          failed=0
+          for script in deploy/smoke.sh deploy/db/migrate.sh; do
+            mode="$(git ls-files -s "$script" | cut -d' ' -f1)"
+            echo "$script: mode ${mode:-khong co trong git}"
+            if [ "$mode" != 100755 ]; then
+              echo "$script phai co bit chay: git add --chmod=+x $script"
+              failed=1
+            fi
+          done
+          exit "$failed"
 
       # .env dùng một lần: mật khẩu ngẫu nhiên, dữ liệu ở thư mục tạm của
       # runner. MAIL_* là giá trị giả chỉ để compose không báo thiếu biến; job
@@ -278,6 +282,138 @@ jobs:
           docker compose -f deploy/compose.yaml exec -T mysql \
             sh -c 'exec mysql --default-character-set=utf8mb4 -uroot -p"$MYSQL_ROOT_PASSWORD" poscs_db' \
             < db/schema.sql
+
+      # deploy/db/migrate.sh (Task 11.2) trên CSDL thật trong container. CSDL
+      # vừa dựng từ schema.sql có đủ cấu trúc nhưng sổ schema_migrations trống:
+      # --baseline ghi sổ mà không chạy file nào, sau đó --status phải rỗng.
+      # Các file "-- poscs:demo-only" không được vào sổ kể cả khi baseline.
+      - name: Migration script, baseline then nothing pending
+        run: |
+          sql() {
+            docker compose -f deploy/compose.yaml exec -T mysql \
+              sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" poscs_db' <<<"$1"
+          }
+          before="$(deploy/db/migrate.sh --status)"
+          echo "Truoc baseline: $(printf '%s\n' "$before" | grep -c .) file cho ap"
+          if [ -z "$before" ]; then
+            echo "So trong ma --status khong liet ke file nao."
+            exit 1
+          fi
+          deploy/db/migrate.sh --baseline
+          after="$(deploy/db/migrate.sh --status)"
+          if [ -n "$after" ]; then
+            echo "Sau --baseline van con file cho ap:"
+            printf '%s\n' "$after"
+            exit 1
+          fi
+          # Số dòng sổ = số file hợp lệ trừ các file dữ liệu mẫu.
+          expected=0
+          for f in db/migrations/V[0-9]*__*.sql; do
+            if [ "$(head -n 1 "$f" | tr -d '\r')" != "-- poscs:demo-only" ]; then
+              expected=$((expected + 1))
+            fi
+          done
+          recorded="$(sql 'SELECT COUNT(*) FROM schema_migrations')"
+          demo="$(sql "SELECT COUNT(*) FROM schema_migrations WHERE version LIKE 'V46\_\_%' OR version LIKE 'V12\_\_%'")"
+          echo "So: $recorded dong, mong doi $expected; dong cua file du lieu mau (V12, V46): $demo"
+          if [ "$recorded" != "$expected" ] || [ "$demo" != 0 ]; then
+            echo "So sau baseline khong khop."
+            exit 1
+          fi
+
+      # Áp thật bằng file giả trong thư mục tạm (--dir), không đụng
+      # db/migrations. Tên V9 và V10 để bắt lỗi sắp theo chữ: V10 sửa bảng do
+      # V9 tạo, sắp sai thì V10 chạy trước và hỏng. V10 cố ý không tự ghi sổ.
+      - name: Migration script, apply, skip demo files, stop on error
+        run: |
+          sql() {
+            docker compose -f deploy/compose.yaml exec -T mysql \
+              sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" poscs_db' <<<"$1"
+          }
+          has_table() {
+            [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'poscs_db' AND TABLE_NAME = '$1'")" = 1 ]
+          }
+          in_ledger() {
+            [ "$(sql "SELECT COUNT(*) FROM schema_migrations WHERE version = '$1'")" = 1 ]
+          }
+          fail() { echo "LOI  $*"; exit 1; }
+
+          dir="$RUNNER_TEMP/ci-migrations"
+          mkdir -p "$dir"
+          cat > "$dir/V9__ci_probe__ci.sql" <<'SQL'
+          -- File giả của CI: tạo bảng ci_probe.
+          INSERT INTO schema_migrations (version) VALUES ('V9__ci_probe__ci');
+          CREATE TABLE ci_probe (id INT PRIMARY KEY, ghi_chu VARCHAR(50));
+          INSERT INTO ci_probe (id, ghi_chu) VALUES (1, 'tiếng Việt có dấu');
+          SQL
+          cat > "$dir/V10__ci_probe_column__ci.sql" <<'SQL'
+          ALTER TABLE ci_probe ADD COLUMN them_sau INT NULL;
+          SQL
+          cat > "$dir/V11__ci_demo__ci.sql" <<'SQL'
+          -- poscs:demo-only
+          INSERT INTO schema_migrations (version) VALUES ('V11__ci_demo__ci');
+          CREATE TABLE ci_demo (id INT PRIMARY KEY);
+          SQL
+
+          echo "--- status"
+          pending="$(deploy/db/migrate.sh --dir "$dir" --status)"
+          printf '%s\n' "$pending"
+          [ "$pending" = "$(printf 'V9__ci_probe__ci.sql\nV10__ci_probe_column__ci.sql')" ] \
+            || fail "--status phai liet ke V9 roi V10, khong co file demo"
+          has_table ci_probe && fail "--status da chay file"
+
+          echo "--- ap lan mot"
+          deploy/db/migrate.sh --dir "$dir" || fail "ap lan mot thoat ma khac 0"
+          has_table ci_probe || fail "khong co bang ci_probe"
+          [ "$(sql "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'poscs_db' AND TABLE_NAME = 'ci_probe' AND COLUMN_NAME = 'them_sau'")" = 1 ] \
+            || fail "V10 chua them cot them_sau"
+          [ "$(sql "SELECT HEX(ghi_chu) FROM ci_probe WHERE id = 1")" = "$(printf 'tiếng Việt có dấu' | od -An -tx1 | tr -d ' \n' | tr 'a-f' 'A-F')" ] \
+            || fail "chu tieng Viet bi sai ma khi ap file"
+          in_ledger V9__ci_probe__ci || fail "so thieu V9"
+          in_ledger V10__ci_probe_column__ci || fail "so thieu V10 (file khong tu ghi so thi script phai ghi)"
+          has_table ci_demo && fail "file demo-only da bi chay"
+          in_ledger V11__ci_demo__ci && fail "file demo-only da bi ghi so"
+
+          echo "--- ap lan hai"
+          out="$(deploy/db/migrate.sh --dir "$dir" 2>&1)" || fail "ap lan hai thoat ma khac 0: $out"
+          printf '%s\n' "$out"
+          printf '%s\n' "$out" | grep -q 'dang ap' && fail "lan hai ap lai file"
+          [ "$(sql 'SELECT COUNT(*) FROM ci_probe')" = 1 ] || fail "du lieu ci_probe bi ghi lai"
+
+          echo "--- file loi cu phap"
+          cat > "$dir/V12__ci_broken__ci.sql" <<'SQL'
+          INSERT INTO schema_migrations (version) VALUES ('V12__ci_broken__ci');
+          CREATE TABLE ci_half (id INT PRIMARY KEY);
+          DAY KHONG PHAI SQL;
+          CREATE TABLE ci_never (id INT PRIMARY KEY);
+          SQL
+          cat > "$dir/V13__ci_after__ci.sql" <<'SQL'
+          INSERT INTO schema_migrations (version) VALUES ('V13__ci_after__ci');
+          CREATE TABLE ci_after (id INT PRIMARY KEY);
+          SQL
+          code=0
+          deploy/db/migrate.sh --dir "$dir" || code=$?
+          echo "Ma thoat: $code"
+          [ "$code" != 0 ] || fail "file loi ma script van thoat 0"
+          in_ledger V12__ci_broken__ci && fail "so con dong cua file loi"
+          has_table ci_never && fail "mysql chay tiep sau cau loi"
+          has_table ci_after && fail "script ap file dung sau file loi"
+          in_ledger V13__ci_after__ci && fail "so co dong cua file dung sau file loi"
+
+          echo "--- file sai ten"
+          rm "$dir/V12__ci_broken__ci.sql"
+          sql 'DROP TABLE IF EXISTS ci_half'
+          touch "$dir/v14__sai_ten__ci.sql"
+          code=0
+          deploy/db/migrate.sh --dir "$dir" || code=$?
+          [ "$code" != 0 ] || fail "thu muc co file sai ten ma script van chay"
+          has_table ci_after && fail "script ap file du thu muc co file sai ten"
+
+          # Trả CSDL về như sau baseline, để các bước sau chạy trên đúng schema.sql.
+          sql "DROP TABLE IF EXISTS ci_probe, ci_demo, ci_half, ci_never, ci_after;
+               DELETE FROM schema_migrations WHERE version LIKE '%\_\_ci';"
+          [ -z "$(deploy/db/migrate.sh --status)" ] || fail "sau khi don, --status khong rong"
+          echo "OK"
 
       # deploy/mysql/init/01-app-user.sh phải tạo tài khoản app với đúng bốn
       # quyền đọc ghi trên poscs_db, không thêm quyền nào khác.

@@ -1,3 +1,4 @@
+-- poscs:demo-only
 -- Gieo lại toàn bộ dữ liệu demo nghiệp vụ, thay bộ cũ do V9 gieo.
 --
 -- Lý do làm lại: V9 gieo TRƯỚC khi có cột nguyên nhân sự cố (V14), nên mọi

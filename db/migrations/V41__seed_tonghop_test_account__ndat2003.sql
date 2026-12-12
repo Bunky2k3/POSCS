@@ -1,3 +1,4 @@
+-- poscs:demo-only
 -- Tài khoản test `tonghop1`: vai Tổng hợp, phòng Tổng hợp (Task 9.2, sau V40).
 -- Để có người đăng nhập thử đúng phần việc của vai mới: xem khách hàng, hợp
 -- đồng, sản phẩm; xác nhận bàn giao cho phòng Tổng hợp; ghi nhận kỳ thanh
