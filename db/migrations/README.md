@@ -84,7 +84,7 @@ added (see step 6 above).
 ## Production
 
 The production database (Docker Compose on the VPS, see `deploy/`) starts
-empty: no test accounts, no sample customers, contracts or tickets. Three
+empty: no test accounts, no sample customers, contracts or tickets. Four
 rules follow from that.
 
 1. **Mark sample-data files.** A migration that only seeds sample or test
@@ -124,7 +124,9 @@ rules follow from that.
 
    A database freshly built from `schema.sql` has the full structure but
    an empty `schema_migrations`; run `deploy/db/migrate.sh --baseline`
-   once to record every existing file without running it.
+   once to record every existing file without running it. The production
+   database is created by `deploy/db/init-prod.sh` (rule 4), which runs
+   `--baseline` itself.
 
    The script refuses to run while the folder contains a `.sql` file
    that breaks the naming convention above (other than the sample
@@ -137,3 +139,17 @@ rules follow from that.
    stops using it, the second removes it. The database is always updated
    before the code, so for a short while the old code runs on the new
    schema.
+
+4. **A new table starts empty on production; reference tables are
+   listed.** `deploy/db/init-prod.sh` creates the production database
+   once: the full structure from `schema.sql`, the rows of only the
+   tables named in `deploy/db/reference-tables.txt` (roles, departments,
+   provinces, the product catalog...), and a single `admin` account with
+   a random temporary password. Every other table starts empty. So when
+   a migration adds a **reference** table whose seeded rows production
+   needs too, seed it in an ordinary (unmarked) migration and in
+   `schema.sql`, and add the table name to
+   `deploy/db/reference-tables.txt` so later initialisations copy it.
+   Any other new table needs nothing: it is left empty by default. A
+   listed table must not point (with a non-null foreign key) at a table
+   that is not listed; the script stops if it does.
