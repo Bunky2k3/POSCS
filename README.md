@@ -45,7 +45,7 @@ node --test 'test/js/**/*.test.js'
 
 - Lệnh 1 chạy toàn bộ test Java. Lệnh 2 chạy thêm test tích hợp trên MySQL thật: tạo sẵn CSDL rỗng `poscs_it` (bảng mã `utf8mb4`; test tự nạp `db/schema.sql`) và thay `matkhau_mysql` bằng mật khẩu của bạn. Lệnh 3 chạy test JavaScript.
 - Không trỏ tới CSDL có tên đuôi `_it` thì test tích hợp tự bỏ qua; CSDL `_it` bị xoá sạch dữ liệu mỗi lần chạy.
-- Ngoài NetBeans, thêm vào mỗi lệnh `ant` hai tham số `-D` ghi ở [DEPLOY.md](DEPLOY.md) §2.
+- Ngoài NetBeans, thêm vào mỗi lệnh `ant` hai tham số `-D` ghi ở [DEPLOY.md](DEPLOY.md), Phụ lục A.
 
 ## 5. Log
 
@@ -65,7 +65,7 @@ node --test 'test/js/**/*.test.js'
 - [docs/SPEC.md](docs/SPEC.md): đặc tả yêu cầu (UC, BR, MSG)
 - [PERMISSIONS.md](PERMISSIONS.md): ma trận phân quyền
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): kiến trúc
-- [DEPLOY.md](DEPLOY.md): dựng CSDL, build và triển khai
+- [DEPLOY.md](DEPLOY.md): triển khai bằng Docker Compose, vận hành máy chủ, cài tay trên máy dev
 - [rules.md](rules.md): quy chuẩn viết code của dự án
 - [task_tracker.md](task_tracker.md): danh sách task
 - Hướng dẫn sử dụng: trang `/guide` trong app, bản Word [docs/Report6_HuongDanSuDung.docx](docs/Report6_HuongDanSuDung.docx)
