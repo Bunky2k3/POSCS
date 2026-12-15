@@ -232,7 +232,7 @@ jobs:
       - name: Check deploy scripts are executable in git
         run: |
           failed=0
-          for script in deploy/smoke.sh deploy/db/migrate.sh deploy/db/init-prod.sh; do
+          for script in deploy/smoke.sh deploy/db/migrate.sh deploy/db/init-prod.sh deploy/backup.sh deploy/restore.sh; do
             mode="$(git ls-files -s "$script" | cut -d' ' -f1)"
             echo "$script: mode ${mode:-khong co trong git}"
             if [ "$mode" != 100755 ]; then
@@ -578,6 +578,276 @@ jobs:
             sudo ls -l "$POSCS_DATA_DIR/logs" || true
             exit 1
           fi
+
+      # Sao lưu như cron chạy lúc 02:00 (Task 11.4). backup.sh phải chạy bằng
+      # root (file trong uploads/ là của root, quyền 640) nên gọi qua sudo,
+      # BACKUP_DIR đưa qua dòng lệnh của sudo. Một file tải lên giả, nội dung
+      # tiếng Việt, để kiểm bản nén uploads/ và các lần khôi phục sau. Tên file
+      # mang giờ Việt Nam dù runner chạy giờ UTC.
+      - name: Backup database and uploads (backup.sh)
+        run: |
+          fail() { echo "LOI  $*"; exit 1; }
+          backup_dir="$RUNNER_TEMP/poscs-backups"
+          echo "BACKUP_DIR=$backup_dir" >> "$GITHUB_ENV"
+          sudo mkdir -p "$POSCS_DATA_DIR/uploads/ci"
+          printf 'tệp thử của CI\n' | sudo tee "$POSCS_DATA_DIR/uploads/ci/probe.txt" >/dev/null
+
+          out="$(sudo BACKUP_DIR="$backup_dir" deploy/backup.sh)" || fail "backup.sh thoat ma khac 0"
+          printf '%s\n' "$out"
+          [ "$(printf '%s\n' "$out" | wc -l)" = 2 ] || fail "stdout cua backup.sh phai dung hai dong"
+          db="$(printf '%s\n' "$out" | sed -n 1p)"
+          up="$(printf '%s\n' "$out" | sed -n 2p)"
+          [ "$(dirname "$db")" = "$backup_dir" ] && [ "$(dirname "$up")" = "$backup_dir" ] || fail "file khong nam trong BACKUP_DIR"
+          stamp="$(basename "$db" | sed -nE 's/^poscs_db_([0-9]{8}-[0-9]{6})\.sql\.gz$/\1/p')"
+          [ -n "$stamp" ] || fail "ten file CSDL sai mau: $db"
+          [ "$(basename "$up")" = "uploads_$stamp.tar.gz" ] || fail "ten file uploads sai mau: $up"
+          when="$(printf '%s' "$stamp" | sed -E 's/^(....)(..)(..)-(..)(..)(..)$/\1-\2-\3 \4:\5:\6/')"
+          drift=$(( $(date +%s) - $(TZ=ICT-7 date -d "$when" +%s) ))
+          echo "Moc gio trong ten file: $when (+07), cach bay gio $drift giay"
+          [ "$drift" -ge 0 ] && [ "$drift" -lt 300 ] || fail "ten file khong theo gio Viet Nam"
+
+          [ "$(sudo stat -c '%a %U' "$backup_dir")" = "700 root" ] || fail "BACKUP_DIR phai quyen 700, cua root"
+          for f in "$db" "$up"; do
+            [ "$(sudo stat -c '%a %U' "$f")" = "600 root" ] || fail "$f phai quyen 600, cua root"
+          done
+          [ "$(sudo gzip -dc "$db" | tail -n 1 | cut -c1-17)" = "-- Dump completed" ] || fail "dump khong co dong ket thuc cua mysqldump"
+          sudo gzip -dc "$db" | grep -qE '^(USE|CREATE DATABASE|DROP DATABASE)' && fail "dump co USE / CREATE DATABASE / DROP DATABASE"
+          sudo gzip -dc "$db" | grep -q '^CREATE TABLE `products`' || fail "dump thieu bang products"
+          sudo tar -tzf "$up" | grep -qx 'uploads/ci/probe.txt' || fail "ban nen uploads thieu file thu"
+          echo "BACKUP_DB=$db" >> "$GITHUB_ENV"
+          echo "BACKUP_UPLOADS=$up" >> "$GITHUB_ENV"
+          echo "OK"
+
+      # Khôi phục thử vào poscs_restore_check: chưa ai ghi gì từ lúc sao lưu nên
+      # số dòng products và checksum từng bảng khớp poscs_db; file tải lên bung
+      # ra đúng nội dung; poscs_db không đổi. Gọi sai cách hoặc đưa file hỏng
+      # (gzip cắt cụt, dump dừng giữa chừng) thì bị từ chối.
+      - name: Restore into check database (restore.sh)
+        run: |
+          fail() { echo "LOI  $*"; exit 1; }
+          sql() {
+            docker compose -f deploy/compose.yaml exec -T mysql \
+              sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" --default-character-set=utf8mb4' <<<"$1"
+          }
+          snapshot() {
+            sql "SELECT COUNT(*), MD5(GROUP_CONCAT(password_hash, first_name ORDER BY user_id)) FROM poscs_db.users;
+                 SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'poscs_db';
+                 SELECT COUNT(*) FROM poscs_db.products;"
+          }
+          before="$(snapshot)"
+
+          sudo BACKUP_DIR="$BACKUP_DIR" deploy/restore.sh "$BACKUP_DB" --uploads "$BACKUP_UPLOADS" \
+            || fail "restore.sh thoat ma khac 0"
+
+          restored="$(sql 'SELECT COUNT(*) FROM poscs_restore_check.products')"
+          live="$(sql 'SELECT COUNT(*) FROM poscs_db.products')"
+          echo "products: ban sao $restored, poscs_db $live"
+          [ "$restored" = "$live" ] && [ "$live" -gt 0 ] || fail "so dong products khong khop"
+
+          tables="$(sql "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'poscs_db' ORDER BY TABLE_NAME")"
+          [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'poscs_restore_check'")" \
+              = "$(printf '%s\n' "$tables" | grep -c .)" ] || fail "so bang khong khop"
+          checksums() {
+            sql "CHECKSUM TABLE $(printf '%s\n' "$tables" | sed "s/.*/$1.\`&\`/" | paste -sd, -)" | sed "s/^$1\.//"
+          }
+          if [ "$(checksums poscs_restore_check)" != "$(checksums poscs_db)" ]; then
+            diff <(checksums poscs_restore_check) <(checksums poscs_db) || true
+            fail "du lieu khoi phuc khac poscs_db"
+          fi
+
+          sudo cmp "$BACKUP_DIR/restore-check/uploads/ci/probe.txt" "$POSCS_DATA_DIR/uploads/ci/probe.txt" \
+            || fail "file tai len bung ra khac ban goc"
+          [ "$(snapshot)" = "$before" ] || fail "khoi phuc thu da dung toi poscs_db"
+
+          refused() {
+            want="$1"
+            shift
+            code=0
+            sudo BACKUP_DIR="$BACKUP_DIR" deploy/restore.sh "$@" >/dev/null 2>&1 || code=$?
+            echo "restore.sh $*: ma $code"
+            [ "$code" = "$want" ] || fail "mong doi ma $want"
+          }
+          refused 2 "$BACKUP_DB" --into poscs_db
+          refused 2 "$BACKUP_DB" --into mysql --yes
+          refused 2 "$BACKUP_DB" --yes
+          sudo sh -c 'head -c "$(( $(stat -c %s "$1") / 2 ))" "$1" > "$2"' _ "$BACKUP_DB" "$RUNNER_TEMP/cut.sql.gz"
+          refused 1 "$RUNNER_TEMP/cut.sql.gz"
+          sudo sh -c 'gzip -dc "$1" | head -n 60 | gzip > "$2"' _ "$BACKUP_DB" "$RUNNER_TEMP/half.sql.gz"
+          refused 1 "$RUNNER_TEMP/half.sql.gz"
+          sudo rm -f "$RUNNER_TEMP/cut.sql.gz" "$RUNNER_TEMP/half.sql.gz"
+          [ "$(snapshot)" = "$before" ] || fail "lenh bi tu choi van dung toi poscs_db"
+          echo "OK"
+
+      # Giữ 14 bản mỗi loại: thêm 16 bản giả cũ hơn rồi sao lưu, còn đúng 14.
+      # Trước đó cho gzip hỏng (gzip giả đứng đầu PATH): backup.sh phải thoát
+      # mã khác 0, không để lại file dở và không xoá bản cũ nào.
+      - name: Backup keeps 14 copies, and keeps old ones when it fails
+        run: |
+          fail() { echo "LOI  $*"; exit 1; }
+          count() { sudo find "$BACKUP_DIR" -maxdepth 1 -type f -name "$1" | wc -l; }
+          for i in $(seq -w 1 16); do
+            sudo touch "$BACKUP_DIR/poscs_db_202001$i-000000.sql.gz" "$BACKUP_DIR/uploads_202001$i-000000.tar.gz"
+          done
+          [ "$(count 'poscs_db_*.sql.gz')" = 17 ] && [ "$(count 'uploads_*.tar.gz')" = 17 ] || fail "chuan bi sai so ban"
+
+          shim="$RUNNER_TEMP/broken-gzip"
+          mkdir -p "$shim"
+          printf '#!/bin/sh\necho "gzip gia cua CI: loi" >&2\nexit 1\n' > "$shim/gzip"
+          chmod +x "$shim/gzip"
+          code=0
+          sudo env PATH="$shim:$PATH" BACKUP_DIR="$BACKUP_DIR" deploy/backup.sh || code=$?
+          echo "Ma thoat khi gzip hong: $code"
+          [ "$code" != 0 ] || fail "gzip hong ma backup.sh van thoat 0"
+          [ "$(count 'poscs_db_*.sql.gz')" = 17 ] && [ "$(count 'uploads_*.tar.gz')" = 17 ] \
+            || fail "ban cu bi xoa khi ban moi hong"
+          [ "$(count '.*.partial')" = 0 ] || fail "con file do"
+
+          out="$(sudo BACKUP_DIR="$BACKUP_DIR" deploy/backup.sh)" || fail "backup.sh thoat ma khac 0"
+          echo "poscs_db: $(count 'poscs_db_*.sql.gz') ban, uploads: $(count 'uploads_*.tar.gz') ban"
+          [ "$(count 'poscs_db_*.sql.gz')" = 14 ] && [ "$(count 'uploads_*.tar.gz')" = 14 ] \
+            || fail "khong con dung 14 ban moi loai"
+          for f in "$BACKUP_DB" "$BACKUP_UPLOADS" $out; do
+            sudo test -f "$f" || fail "xoa nham ban moi: $f"
+          done
+          # 18 bản mỗi loại (1 thật + 16 giả + 1 mới) còn 14: mất bốn bản giả cũ nhất.
+          for i in 01 02 03 04; do
+            sudo test -e "$BACKUP_DIR/poscs_db_202001$i-000000.sql.gz" && fail "con ban cu 202001$i"
+            sudo test -e "$BACKUP_DIR/uploads_202001$i-000000.tar.gz" && fail "con ban cu 202001$i"
+          done
+          sudo test -e "$BACKUP_DIR/poscs_db_20200105-000000.sql.gz" || fail "xoa qua tay"
+          echo "OK"
+
+      # Mẫu cron (deploy/cron/poscs) và logrotate (deploy/logrotate/poscs) chạy
+      # đúng như khi đã cài lên máy chủ:
+      #   - mọi dòng lịch có năm cột giờ và cột người dùng root, không có ký tự
+      #     phần trăm, dòng cuối có xuống dòng;
+      #   - dòng xoá log chỉ xoá log theo ngày cũ hơn 30 ngày;
+      #   - dòng sao lưu gọi được backup.sh;
+      #   - logrotate chép catalina.out sang catalina.1.out rồi cắt về 0 trong
+      #     lúc Tomcat vẫn ghi. Bước sau dừng và bật lại Tomcat: dòng log mới
+      #     phải nối vào catalina.out vừa cắt.
+      - name: Cron and logrotate templates
+        run: |
+          fail() { echo "LOI  $*"; exit 1; }
+          cron=deploy/cron/poscs
+          awk 'NF && $1 !~ /^#/ && $0 !~ /^[A-Za-z_][A-Za-z0-9_]*=/ {
+                 if (NF < 7 || $6 != "root") { print "Dong lich sai: " $0; bad = 1 }
+               } END { exit bad }' "$cron" || fail "deploy/cron/poscs co dong lich sai"
+          [ -z "$(tail -c 1 "$cron")" ] || fail "deploy/cron/poscs thieu xuong dong o cuoi"
+          grep -q '%' "$cron" && fail "deploy/cron/poscs co ky tu phan tram"
+          # Lệnh của dòng lịch chứa $1: bỏ năm cột giờ và cột người dùng.
+          job() {
+            grep -vE '^[[:space:]]*(#|$)' "$cron" | grep -F -- "$1" | sed -E 's/^([^[:space:]]+[[:space:]]+){6}//'
+          }
+          [ "$(job 'deploy/backup.sh' | wc -l)" = 1 ] && [ "$(job 'find ' | wc -l)" = 1 ] \
+            || fail "phai co dung mot dong sao luu va mot dong xoa log"
+
+          logs="$POSCS_DATA_DIR/logs"
+          sudo touch -d '40 days ago' "$logs/catalina.2020-01-01.log" "$logs/localhost_access_log.2020-01-01.txt" \
+            "$logs/catalina.9.out" "$logs/ci-notes.log"
+          sudo touch -d '20 days ago' "$logs/localhost.2020-02-01.log"
+          sudo env POSCS_DATA_DIR="$POSCS_DATA_DIR" sh -c "$(job 'find ')"
+          for f in catalina.2020-01-01.log localhost_access_log.2020-01-01.txt; do
+            sudo test -e "$logs/$f" && fail "chua xoa log cu $f"
+          done
+          for f in catalina.out catalina.9.out ci-notes.log localhost.2020-02-01.log; do
+            sudo test -e "$logs/$f" || fail "xoa nham $f"
+          done
+          sudo rm -f "$logs/catalina.9.out" "$logs/ci-notes.log" "$logs/localhost.2020-02-01.log"
+
+          newest() { sudo find "$BACKUP_DIR" -maxdepth 1 -type f -name 'poscs_db_*.sql.gz' -printf '%f\n' | sort | tail -n 1; }
+          before="$(newest)"
+          sleep 1
+          sudo env POSCS_REPO="$GITHUB_WORKSPACE" BACKUP_DIR="$BACKUP_DIR" sh -c "$(job 'deploy/backup.sh')"
+          [ "$(newest)" != "$before" ] || fail "dong lich sao luu khong tao ban moi"
+
+          command -v logrotate >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq logrotate; }
+          grep -q '^/srv/poscs/logs/catalina.out {$' deploy/logrotate/poscs || fail "deploy/logrotate/poscs khong con duong dan mac dinh"
+          log="$logs/catalina.out"
+          sed "s#^/srv/poscs/logs/catalina.out {#$log {#" deploy/logrotate/poscs > "$RUNNER_TEMP/logrotate.src"
+          sudo install -m 644 -o root -g root "$RUNNER_TEMP/logrotate.src" "$RUNNER_TEMP/logrotate-poscs"
+          sudo grep -q 'Server startup in' "$log" || fail "catalina.out chua co log khoi dong"
+          sudo logrotate -v -f -s "$RUNNER_TEMP/logrotate.state" "$RUNNER_TEMP/logrotate-poscs" || fail "logrotate bao loi"
+          sudo ls -l "$logs"
+          sudo test -f "$logs/catalina.1.out" || fail "khong co ban xoay catalina.1.out"
+          sudo grep -q 'Server startup in' "$logs/catalina.1.out" || fail "ban xoay thieu noi dung cu"
+          sudo grep -q 'Server startup in' "$log" && fail "catalina.out chua bi cat"
+          echo "OK"
+
+      # Ghi đè poscs_db bằng bản sao lưu đầu tiên, như khi phải quay lại sau một
+      # migration làm hỏng dữ liệu. Sau lần sao lưu đó, đổi poscs_db (thêm một
+      # bảng, sửa một dòng) và uploads/ (xoá file thử, thêm file khác): khôi
+      # phục xong mọi thay đổi phải mất, bản chụp restore.sh tự tạo trước khi
+      # ghi đè phải chứa chúng, tomcat được dừng rồi bật lại. Rồi xoá trắng
+      # poscs_db và khôi phục lần nữa, như trên máy chủ mới dựng. catalina.out
+      # vừa bị logrotate cắt phải nhận dòng log của lần dừng, không có byte NUL
+      # (tee ghi nối đuôi).
+      - name: Restore over poscs_db (restore.sh --into poscs_db --yes)
+        run: |
+          fail() { echo "LOI  $*"; exit 1; }
+          sql() {
+            docker compose -f deploy/compose.yaml exec -T mysql \
+              sh -c 'exec mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" --default-character-set=utf8mb4' <<<"$1"
+          }
+          newest() { sudo find "$BACKUP_DIR" -maxdepth 1 -type f -name 'poscs_db_*.sql.gz' -printf '%f\n' | sort | tail -n 1; }
+          up="$POSCS_DATA_DIR/uploads"
+          sql "CREATE TABLE poscs_db.ci_after_backup (id INT PRIMARY KEY);
+               UPDATE poscs_db.users SET first_name = 'CI đã sửa' WHERE username = 'admin';"
+          sudo rm "$up/ci/probe.txt"
+          printf 'thêm sau lúc sao lưu\n' | sudo tee "$up/ci/after.txt" >/dev/null
+          before="$(newest)"
+          sleep 1
+
+          sudo BACKUP_DIR="$BACKUP_DIR" deploy/restore.sh "$BACKUP_DB" --uploads "$BACKUP_UPLOADS" --into poscs_db --yes \
+            || fail "restore.sh --into poscs_db --yes thoat ma khac 0"
+
+          safety="$(newest)"
+          [ "$safety" != "$before" ] || fail "restore.sh khong chup hien trang truoc khi ghi de"
+          stamp="${safety#poscs_db_}"
+          stamp="${stamp%.sql.gz}"
+          sudo gzip -dc "$BACKUP_DIR/$safety" | grep -q '^CREATE TABLE `ci_after_backup`' \
+            || fail "ban chup khong phai hien trang ngay truoc khi ghi de"
+          sudo tar -tzf "$BACKUP_DIR/uploads_$stamp.tar.gz" | grep -qx 'uploads/ci/after.txt' \
+            || fail "ban chup uploads khong phai hien trang ngay truoc khi ghi de"
+
+          [ "$(sql "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'poscs_db' AND TABLE_NAME = 'ci_after_backup'")" = 0 ] \
+            || fail "con bang tao sau luc sao luu"
+          [ "$(sql "SELECT first_name FROM poscs_db.users WHERE username = 'admin'")" = 'viên' ] \
+            || fail "dong sua sau luc sao luu chua tro ve"
+          sudo test -f "$up/ci/probe.txt" || fail "file tai len chua tro ve"
+          sudo test -e "$up/ci/after.txt" && fail "file them sau luc sao luu van con trong uploads"
+          sudo sh -c 'test -f "$1"/uploads.before-restore-*/ci/after.txt' _ "$POSCS_DATA_DIR" \
+            || fail "khong giu thu muc uploads cu"
+          [ -n "$(docker compose -f deploy/compose.yaml ps --status running -q tomcat)" ] || fail "tomcat chua duoc bat lai"
+
+          # Như trên máy chủ mới dựng: poscs_db chưa có bảng nào thì không có gì
+          # để chụp (backup.sh từ chối chụp CSDL rỗng), khôi phục thẳng. Chờ
+          # Tomcat lên hẳn trước (smoke.sh chờ trang đăng nhập), để lần dừng
+          # sau không rơi vào giữa lúc nó đang khởi động.
+          deploy/smoke.sh https://localhost || fail "tomcat khong len lai sau lan khoi phuc dau"
+          sql "DROP DATABASE poscs_db;
+               CREATE DATABASE poscs_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+          before="$(newest)"
+          sudo BACKUP_DIR="$BACKUP_DIR" deploy/restore.sh "$BACKUP_DB" --into poscs_db --yes \
+            || fail "khoi phuc vao poscs_db chua co bang thoat ma khac 0"
+          [ "$(newest)" = "$before" ] || fail "poscs_db chua co bang ma van chup hien trang"
+          [ "$(sql 'SELECT COUNT(*) FROM poscs_db.products')" -gt 0 ] || fail "khoi phuc vao poscs_db chua co bang khong ra du lieu"
+          [ -n "$(docker compose -f deploy/compose.yaml ps --status running -q tomcat)" ] || fail "tomcat chua duoc bat lai lan hai"
+
+          log="$POSCS_DATA_DIR/logs/catalina.out"
+          sudo grep -q 'Stopping service \[Catalina\]' "$log" || fail "catalina.out sau khi xoay khong nhan dong log moi"
+          nul="$(sudo sh -c 'tr -cd "\000" < "$1" | wc -c' _ "$log")"
+          [ "$nul" = 0 ] || fail "catalina.out co $nul byte NUL sau khi xoay"
+          echo "OK"
+
+      # Tài khoản app vẫn đăng nhập được sau khi poscs_db bị xoá và tạo lại
+      # (quyền gắn với tên CSDL), và Tomcat bật lại phục vụ bình thường.
+      - name: Smoke test after restore
+        env:
+          SMOKE_USER: admin
+          SMOKE_PASSWORD: ${{ env.ADMIN_TEMP_PASSWORD }}
+          SMOKE_EXPECT_PASSWORD_CHANGE: '1'
+        run: deploy/smoke.sh https://localhost
 
       # docker stop phải để Tomcat dừng êm, không bị kill sau 10 giây (mã 137),
       # và các dòng báo dừng, kể cả dòng cuối cùng, phải vào logs/catalina.out:
