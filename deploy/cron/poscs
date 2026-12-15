@@ -1,0 +1,37 @@
+# Lịch chạy định kỳ của POSCS trên máy chủ (Task 11.4). Đây là mẫu, cài vào
+# /etc/cron.d/ rồi sửa POSCS_REPO cho đúng thư mục đã git clone:
+#
+#   sudo install -m 644 -o root -g root deploy/cron/poscs /etc/cron.d/poscs
+#   sudo nano /etc/cron.d/poscs
+#
+# Cron chỉ đọc file trong /etc/cron.d/ khi file thuộc root, nhóm và người khác
+# không ghi được, tên không có dấu chấm, và dòng cuối có xuống dòng. Không cần
+# khởi động lại cron sau khi sửa.
+#
+# GIỜ Ở ĐÂY LÀ GIỜ CỦA MÁY CHỦ. Cron của Ubuntu không hiểu CRON_TZ, nên đặt
+# máy chủ sang giờ Việt Nam:
+#   sudo timedatectl set-timezone Asia/Ho_Chi_Minh
+# Để máy chủ giờ UTC thì 02:00 ở đây là 09:00 sáng ở Việt Nam, giữa giờ làm.
+#
+# Kết quả ghi vào nhật ký hệ thống, xem bằng:
+#   journalctl -t poscs-backup --since yesterday
+#   journalctl -t poscs-logs --since yesterday
+#
+# Trong file này không viết ký tự phần trăm: cron hiểu nó là xuống dòng.
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Thư mục repo POSCS trên máy chủ (nơi có deploy/backup.sh).
+POSCS_REPO=/opt/poscs
+# Phải trùng POSCS_DATA_DIR trong deploy/.env.
+POSCS_DATA_DIR=/srv/poscs
+# Nơi để bản sao lưu; bỏ trống thì backup.sh dùng /var/backups/poscs.
+BACKUP_DIR=/var/backups/poscs
+
+# 02:00 hằng ngày: sao lưu CSDL và uploads/, giữ 14 bản mỗi loại.
+0 2 * * * root "$POSCS_REPO/deploy/backup.sh" 2>&1 | logger -t poscs-backup
+
+# 03:00 hằng ngày: xoá log theo ngày của Tomcat cũ hơn 30 ngày
+# (catalina.<ngày>.log, localhost.<ngày>.log, localhost_access_log.<ngày>.txt).
+# Không đụng catalina.out và các bản xoay catalina.<số>.out: logrotate lo
+# (deploy/logrotate/poscs).
+0 3 * * * root find "$POSCS_DATA_DIR/logs" -maxdepth 1 -type f \( -name '*.[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].log' -o -name '*.[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].txt' \) -mtime +30 -print -delete 2>&1 | logger -t poscs-logs

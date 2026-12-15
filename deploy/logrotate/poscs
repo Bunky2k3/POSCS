@@ -1,0 +1,29 @@
+# Xoay log catalina.out của POSCS (Task 11.4). Cài trên máy chủ:
+#
+#   sudo install -m 644 -o root -g root deploy/logrotate/poscs /etc/logrotate.d/poscs
+#   sudo logrotate -d /etc/logrotate.d/poscs     (chạy thử, không đổi gì)
+#
+# logrotate của Ubuntu tự chạy mỗi ngày (logrotate.timer), không cần cron.
+#
+# Đường dẫn bên dưới theo POSCS_DATA_DIR mặc định (/srv/poscs). Đổi thư mục
+# dữ liệu trong deploy/.env thì sửa đường dẫn ở đây: logrotate không đọc biến
+# môi trường.
+#
+# - copytruncate: Tomcat giữ catalina.out mở suốt (lệnh tee -a trong
+#   Dockerfile), nên chép ra bản xoay rồi cắt file về 0, không đổi tên file,
+#   không phải khởi động lại Tomcat. tee ghi ở chế độ nối đuôi nên sau khi cắt
+#   nó ghi tiếp từ đầu file. Vài dòng ghi đúng lúc chép có thể mất.
+# - extension .out: bản xoay tên catalina.1.out (hôm qua) ... catalina.14.out,
+#   vẫn đuôi .out nên trang Nhật ký hệ thống liệt kê và xem được (NFR-17).
+#   Không nén, vì trang đó không đọc được file .gz.
+# - Log theo ngày của Tomcat (catalina.<ngày>.log...) do cron xoá sau 30 ngày
+#   (deploy/cron/poscs).
+
+/srv/poscs/logs/catalina.out {
+    daily
+    rotate 14
+    copytruncate
+    extension .out
+    missingok
+    notifempty
+}
